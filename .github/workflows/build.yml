@@ -71,11 +71,29 @@ jobs:
           test -x "../compiler/${CLANG_DIR_NAME}/bin/clang"
           "../compiler/${CLANG_DIR_NAME}/bin/clang" --version | head -1
 
-      - name: Show applied OC patches (sanity check)
+      - name: Validate CPU OC tables and preserved protections
         run: |
-          grep -n "arg_gpu_max\|arg_cpu_max_c2 =" drivers/cpufreq/exynos-acme.c || true
-          grep -n "MINMAX_dvfs_g3d" drivers/soc/samsung/ect_parser.c || echo "GPU OC patch not present"
-          grep -n "CONFIG_ICE" arch/arm64/configs/exynos9810_defconfig || echo "ICE not enabled"
+          set -euo pipefail
+
+          grep -qx 'unsigned long arg_cpu_max_c1 = 2002000;' drivers/cpufreq/exynos-acme.c
+          grep -qx 'unsigned long arg_cpu_max_c2 = 2886000;' drivers/cpufreq/exynos-acme.c
+
+          for dts in \
+            arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts \
+            arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts; do
+            grep -q 'max-freq = <0x2c0970>;' "$dts"
+            grep -q 'policy-max = <0x2c0970>;' "$dts"
+            grep -q 'max-freq-wo-ocp = <0x1b5fd0>;' "$dts"
+            grep -q 'dual_freq = <0x234f10>;' "$dts"
+            grep -q 'triple_freq = <0x202290>;' "$dts"
+            grep -q 'quad_freq = <0x202290>;' "$dts"
+            if grep -q '>;;' "$dts"; then
+              echo "Malformed duplicate DTS terminator in $dts"
+              exit 1
+            fi
+          done
+
+          echo "CPU OC ceilings and OCP/multi-core protections verified."
 
       # apollo.sh is interactive. Answers in order:
       # target (3 = Note9 INTL, 6 = Note9 KOR), compiler (3 = Google clang 18),
