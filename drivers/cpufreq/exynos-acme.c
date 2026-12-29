@@ -790,7 +790,7 @@ static __init void set_policy(struct exynos_cpufreq_domain *domain)
 
 	policy = cpufreq_cpu_get_raw(cpumask_first(&domain->cpus));
 	if (policy)
-		policy->max = max;
+		policy->max = min((unsigned int)max, domain->max_freq);
 }
 
 static __init void init_sysfs(void) { }
