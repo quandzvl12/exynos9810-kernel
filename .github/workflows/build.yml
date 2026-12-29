@@ -35,15 +35,184 @@ jobs:
 
       # .gitmodules in this repo maps the wrong path (KernelSU), so the normal
       # submodule checkout fails. Fetch the pinned KernelSU-Next commit by hand.
-      - name: Fetch KernelSU-Next (pinned commit)
+      - name: Fetch KernelSU-Next (pinned legacy UAPI 5)
         run: |
+          set -euo pipefail
           SHA=$(git ls-tree HEAD KernelSU-Next | awk '{print $3}')
+          test -n "$SHA"
           rm -rf KernelSU-Next && mkdir KernelSU-Next
           git -C KernelSU-Next init -q
           git -C KernelSU-Next remote add origin https://github.com/KernelSU-Next/KernelSU-Next
           git -C KernelSU-Next fetch --depth 1 origin "$SHA"
           git -C KernelSU-Next checkout -q FETCH_HEAD
-          test -f KernelSU-Next/kernel/Makefile
+
+          # The kernel uses built-in manual hooks on Linux 4.9. Fetch the
+          # legacy branch history so KSU_VERSION is computed from full history,
+          # not from a one-commit shallow checkout.
+          git -C KernelSU-Next fetch --unshallow --tags origin legacy
+          git -C KernelSU-Next checkout -q "$SHA"
+          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$SHA"
+          test -f KernelSU-Next/kernel/Kbuild
+          grep -Eq '^#define KERNEL_SU_UAPI_VERSION 5
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            device-tree-compiler python3 cpio zip unzip zstd lz4 xz-utils \
+            curl wget bsdiff pigz rsync
+
+      # apollo.sh looks for the compiler in ../compiler/<name> and its own
+      # download path expects zstd, which breaks for the Google .tar.gz,
+      # so the toolchain is fetched here instead.
+      - name: Cache clang
+        id: clang-cache
+        uses: actions/cache@v4
+        with:
+          path: ../compiler/${{ env.CLANG_DIR_NAME }}
+          key: clang-${{ env.CLANG_DIR_NAME }}
+
+      - name: Download clang 18
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "../compiler/${CLANG_DIR_NAME}"
+          curl -fL --retry 3 "${CLANG_URL}" | tar -xz -C "../compiler/${CLANG_DIR_NAME}"
+          test -x "../compiler/${CLANG_DIR_NAME}/bin/clang"
+          "../compiler/${CLANG_DIR_NAME}/bin/clang" --version | head -1
+
+      - name: Validate CPU OC tables and preserved protections
+        run: |
+          set -euo pipefail
+
+          grep -qx 'unsigned long arg_cpu_max_c1 = 2002000;' drivers/cpufreq/exynos-acme.c
+          grep -qx 'unsigned long arg_cpu_max_c2 = 2886000;' drivers/cpufreq/exynos-acme.c
+
+          for dts in \
+            arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts \
+            arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts; do
+            grep -q 'max-freq = <0x2c0970>;' "$dts"
+            grep -q 'policy-max = <0x2c0970>;' "$dts"
+            grep -q 'max-freq-wo-ocp = <0x1b5fd0>;' "$dts"
+            grep -q 'dual_freq = <0x234f10>;' "$dts"
+            grep -q 'triple_freq = <0x202290>;' "$dts"
+            grep -q 'quad_freq = <0x202290>;' "$dts"
+            if grep -q '>;;' "$dts"; then
+              echo "Malformed duplicate DTS terminator in $dts"
+              exit 1
+            fi
+          done
+
+          echo "CPU OC ceilings and OCP/multi-core protections verified."
+
+      # apollo.sh is interactive. Answers in order:
+      # target (3 = Note9 INTL, 6 = Note9 KOR), compiler (3 = Google clang 18),
+      # SELinux, KernelSU, clean build (n).
+      - name: Build (apollo.sh)
+        env:
+          TERM: xterm
+        run: |
+          set -euo pipefail
+
+          chmod +x apollo.sh Apollo/A.I.K/*.sh || true
+
+          if [ "${{ inputs.device }}" = "N960N" ]; then
+            TARGET=6
+          else
+            TARGET=3
+          fi
+
+          bash -n apollo.sh
+
+          printf '%s\n' \
+            "$TARGET" \
+            "3" \
+            "${{ inputs.selinux }}" \
+            "${{ inputs.ksu }}" \
+            "n" |
+              bash apollo.sh 2>&1 | tee build.log
+
+          ls -l Apollo/Product/*.img
+      # apollo.sh only builds a ZIP for "all devices" (6 builds). For a single
+      # Note9 we take the kernel + dtb back out of the boot.img it just made
+      # and put them in the same installer, using them directly (no bsdiff base).
+      - name: Package flashable ZIP (Note9 only)
+        run: |
+          set -e
+          VARIANT="${{ inputs.device }}"
+          IMG=$(ls Apollo/Product/*.img | head -1)
+          NAME=$(basename "$IMG" .img)
+          cp "$IMG" /tmp/note9.img
+
+          UB=Apollo/A.I.K/bin/linux/x86_64/unpackbootimg
+          chmod +x "$UB"
+          rm -rf /tmp/ub && mkdir -p /tmp/ub
+          "$UB" -i /tmp/note9.img -o /tmp/ub/
+          test -s /tmp/ub/note9.img-zImage
+          test -s /tmp/ub/note9.img-dtb
+
+          rm -rf pkg && cp -r Apollo/kernelzip pkg
+          cp /tmp/ub/note9.img-zImage "pkg/floyd/${VARIANT}-kernel"
+          cp /tmp/ub/note9.img-dtb "pkg/floyd/${VARIANT}-dtb"
+
+          python3 - "$VARIANT" "$NAME" <<'PY'
+          import re, sys
+          variant, name = sys.argv[1], sys.argv[2]
+          p = "pkg/META-INF/com/google/android/update-binary"
+          s = open(p).read()
+          s = s.replace("grep '[GN]96[05][FN]'", "grep '%s'" % variant, 1)
+          block = (
+              'ui_print "Detecting device..."\n'
+              "    if echo $device | grep '%(v)s'; then\n"
+              '        ui_print "- Note9 %(v)s detected"\n'
+              "        mv %(v)s-kernel kernel\n"
+              "        mv %(v)s-dtb extra\n"
+              "        sleep 1\n"
+              "    else\n"
+              '        ui_print "! Device is not supported"\n'
+              '        ui_print "Aborting..."\n'
+              "        sleep 1\n"
+              "        exit 1\n"
+              "    fi\n\n    "
+          ) % {"v": variant}
+          s, n = re.subn(r'ui_print "Detecting device\.\.\."\n.*?(?=ui_print "- Installing DS-ACK-V1 Kernel")', lambda m: block, s, count=1, flags=re.S)
+          assert n == 1, "installer detection block not found"
+          s = s.replace("fkv", name)
+          open(p, "w").write(s)
+          PY
+
+          bash -n pkg/META-INF/com/google/android/update-binary
+          rm -f pkg/floyd/tools/bsdiff
+          (cd pkg && zip -r9 "../Apollo/Product/${NAME}.zip" .)
+          unzip -l "Apollo/Product/${NAME}.zip" | tail -12
+
+      - name: Upload kernel ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-kernel-zip
+          path: Apollo/Product/*.zip
+          if-no-files-found: error
+
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-boot-img
+          path: Apollo/Product/*.img
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+ KernelSU-Next/uapi/supercall.h
+          grep -q 'CONFIG_KSU_MANUAL_HOOK' KernelSU-Next/kernel/Kbuild
+
+          KSU_GIT_VERSION=$(git -C KernelSU-Next rev-list --count HEAD)
+          KSU_VERSION=$((30000 + KSU_GIT_VERSION + 289))
+          echo "KernelSU-Next version=$KSU_VERSION, UAPI=5"
+          test "$KSU_VERSION" -ge 33188
 
       - name: Install build dependencies
         run: |
