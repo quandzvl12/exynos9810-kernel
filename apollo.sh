@@ -52,6 +52,12 @@ CR_DATE=$(date +%d.%m.%Y)
 # General init
 export KSU_MANUAL_HOOK=y
 export CONFIG_KSU_MANUAL_HOOK=y
+# Match Duhan DS-ACK's tested Exynos9810 Linux 4.9 KernelSU-Next integration.
+CR_KSU_PIN=b933b1f728116a456fbebf27b6a8772a640cdf23
+CR_KSU_TAG=v3.4.2
+CR_KSU_PATCH=$CR_DIR/patches/kernelsu-next-v3.4.2-exynos9810.patch
+export KSU_VERSION_TAG_OVERRIDE=$CR_KSU_TAG
+export KSU_VERSION_OVERRIDE=33355
 export ANDROID_MAJOR_VERSION=$CR_ANDROID
 export PLATFORM_VERSION=$CR_PLATFORM
 export $CR_ARCH
@@ -319,8 +325,19 @@ BUILD_GENERATE_CONFIG()
     echo " Building SELinux Enforced Kernel"
   fi
   if [[ "$CR_KSU" =~ ^[yY]$ ]]; then
-    echo " Building KernelSU"
+    echo " Building KernelSU-Next v3.4.2 (Duhan Exynos9810 integration)"
+    if [ "$(git -C "$CR_DIR/KernelSU-Next" rev-parse HEAD 2>/dev/null)" != "$CR_KSU_PIN" ]; then
+      echo " KernelSU-Next must be pinned to $CR_KSU_PIN"
+      exit 1
+    fi
+    if git -C "$CR_DIR/KernelSU-Next" apply --reverse --check "$CR_KSU_PATCH" 2>/dev/null; then
+      echo " KernelSU-Next Exynos9810 patch already applied"
+    else
+      git -C "$CR_DIR/KernelSU-Next" apply --check "$CR_KSU_PATCH" || exit 1
+      git -C "$CR_DIR/KernelSU-Next" apply "$CR_KSU_PATCH" || exit 1
+    fi
     echo "CONFIG_KSU=y" >> $CR_DEFCONFIG/tmp_defconfig
+    echo "CONFIG_KSU_MANUAL_HOOK=y" >> $CR_DEFCONFIG/tmp_defconfig
     CR_IMAGE_NAME=$CR_IMAGE_NAME-KSU
     zver=$zver-KernelSU
   else
@@ -367,9 +384,6 @@ BUILD_ZIMAGE()
 	echo "----------------------------------------------"
 	echo " "
 	echo "Building zImage for $CR_VARIANT"
-	if [[ "$CR_KSU" =~ ^[yY]$ ]]; then
-		bash "$CR_DIR/scripts/patch-kernelsu-selinux-compat.sh"
-	fi
 	export LOCALVERSION=
 	echo "Make $CR_CONFIG"
 	$compile $CR_CONFIG
