@@ -1277,7 +1277,7 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 		domain->max_usable_freq = domain->max_freq;
 		domain->min_usable_freq = arg_cpu_min_c1;
 		domain->min_freq = arg_cpu_min_c1;
-		pr_info("ACME: little max requested=%lu, CAL/DT max=%u, effective=%u kHz\\n",
+		pr_info("ACME: little max requested=%lu, CAL/DT max=%u, effective=%u kHz\n",
 			requested_max_freq, supported_max_freq, domain->max_freq);
 	} else if (domain->id == 1) {
 		requested_max_freq = arg_cpu_max_c2;
@@ -1286,7 +1286,7 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 		domain->max_usable_freq = domain->max_freq;
 		domain->min_usable_freq = arg_cpu_min_c2;
 		domain->min_freq = arg_cpu_min_c2;
-		pr_info("ACME: big max requested=%lu, CAL/DT max=%u, effective=%u kHz\\n",
+		pr_info("ACME: big max requested=%lu, CAL/DT max=%u, effective=%u kHz\n",
 			requested_max_freq, supported_max_freq, domain->max_freq);
 	}
 
