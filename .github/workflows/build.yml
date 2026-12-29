@@ -35,30 +35,25 @@ jobs:
 
       # .gitmodules in this repo maps the wrong path (KernelSU), so the normal
       # submodule checkout fails. Fetch the pinned KernelSU-Next commit by hand.
-      - name: Fetch KernelSU-Next (pinned legacy UAPI 5)
+      - name: Fetch KernelSU-Next (Duhan v3.4.2, Linux 4.9)
+        if: inputs.ksu == 'y'
         run: |
           set -euo pipefail
           SHA=$(git ls-tree HEAD KernelSU-Next | awk '{print $3}')
-          test -n "$SHA"
+          test "$SHA" = "b933b1f728116a456fbebf27b6a8772a640cdf23"
           rm -rf KernelSU-Next && mkdir KernelSU-Next
           git -C KernelSU-Next init -q
-          git -C KernelSU-Next remote add origin https://github.com/KernelSU-Next/KernelSU-Next
+          git -C KernelSU-Next remote add origin https://github.com/KernelSU-Next/KernelSU-Next.git
           git -C KernelSU-Next fetch --depth 1 origin "$SHA"
           git -C KernelSU-Next checkout -q FETCH_HEAD
-
-          # The kernel uses built-in manual hooks on Linux 4.9. Fetch the
-          # legacy branch history so KSU_VERSION is computed from full history,
-          # not from a one-commit shallow checkout.
           git -C KernelSU-Next fetch --unshallow --tags origin legacy
           git -C KernelSU-Next checkout -q "$SHA"
           test "$(git -C KernelSU-Next rev-parse HEAD)" = "$SHA"
           test -f KernelSU-Next/kernel/Kbuild
-          grep -Fq 'KERNEL_SU_UAPI_VERSION 5' KernelSU-Next/uapi/supercall.h
+          grep -Fq 'KERNEL_SU_UAPI_VERSION 6' KernelSU-Next/uapi/supercall.h
           grep -q 'CONFIG_KSU_MANUAL_HOOK' KernelSU-Next/kernel/Kbuild
-          KSU_GIT_VERSION=$(git -C KernelSU-Next rev-list --count HEAD)
-          KSU_VERSION=$((30000 + KSU_GIT_VERSION + 289))
-          echo "KernelSU-Next version=$KSU_VERSION, UAPI=5"
-          test "$KSU_VERSION" -ge 33188
+          grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild
+          echo "KernelSU-Next pinned to Duhan-tested v3.4.2 commit $SHA (source UAPI 6)"
 
       - name: Install build dependencies
         run: |
@@ -86,10 +81,20 @@ jobs:
           test -x "../compiler/${CLANG_DIR_NAME}/bin/clang"
           "../compiler/${CLANG_DIR_NAME}/bin/clang" --version | head -1
 
-      - name: Patch KernelSU-Next SELinux compatibility for Linux 4.9
+      - name: Apply Duhan Exynos9810 compatibility patch to KernelSU-Next
         if: inputs.ksu == 'y'
         run: |
-          bash scripts/patch-kernelsu-selinux-compat.sh
+          set -euo pipefail
+          PATCH="$GITHUB_WORKSPACE/patches/kernelsu-next-v3.4.2-exynos9810.patch"
+          if git -C KernelSU-Next apply --reverse --check "$PATCH" 2>/dev/null; then
+            echo "Duhan Exynos9810 patch is already applied"
+          else
+            git -C KernelSU-Next apply --check "$PATCH"
+            git -C KernelSU-Next apply "$PATCH"
+          fi
+          grep -Fq 'KERNEL_SU_UAPI_VERSION 5' KernelSU-Next/uapi/supercall.h
+          grep -Fq 'Samsung 4.9 has global policydb' KernelSU-Next/kernel/selinux/rules.c
+          grep -q 'sepol_copy_legacy_payload' KernelSU-Next/kernel/selinux/rules.c
 
       - name: Validate CPU OC tables and preserved protections
         run: |
@@ -105,7 +110,12 @@ jobs:
           grep -q '^# CONFIG_LOCALVERSION_AUTO is not set$' arch/arm64/configs/exynos9810_defconfig
           grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild
           if [ "${{ inputs.ksu }}" = "y" ]; then
-            grep -q 'Linux 4.9 has no selinux_state' KernelSU-Next/kernel/selinux/rules.c
+            grep -Fq 'KERNEL_SU_UAPI_VERSION 5' KernelSU-Next/uapi/supercall.h
+            grep -Fq 'Samsung 4.9 has global policydb' KernelSU-Next/kernel/selinux/rules.c
+            grep -q 'sepol_copy_legacy_payload' KernelSU-Next/kernel/selinux/rules.c
+            grep -q 'CR_KSU_PIN=b933b1f728116a456fbebf27b6a8772a640cdf23' apollo.sh
+            grep -q 'KSU_VERSION_OVERRIDE=33355' apollo.sh
+            grep -q 'KSU_VERSION_TAG_OVERRIDE=$CR_KSU_TAG' apollo.sh
           fi
 
           for dts in \
