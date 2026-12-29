@@ -11,20 +11,20 @@
 | Little | 0-3 | 2,002,000 kHz (2.002 GHz) |
 | Big | 4-7 | 2,886,000 kHz (2.886 GHz, commonly rounded to 2.9 GHz) |
 
-These are upper ceilings, not fixed-frequency locks. Actual frequencies remain controlled by scheduler demand, active-core-count limits, OCP and thermal cooling.
+These are requested upper ceilings, not fixed-frequency locks or guaranteed OPPs. ACME now clamps each requested ceiling to the lower of the device's CAL/ECT maximum and any Device Tree `max-freq` ceiling. The effective value is logged at boot. Actual frequencies still depend on the OPP table, scheduler demand, active-core-count limits, OCP and thermal cooling.
 
 ## What changed
 
 - Set the ACME/ECT maximum for the little cluster to 2,002,000 kHz.
 - Set the ACME/ECT maximum for the big cluster to 2,886,000 kHz.
 - Updated the CPUFREQ UFC cross-cluster min/max tables to the same 2.002/2.886 GHz envelope used by the ZeusKernel reference.
-- Added the 2.002 GHz little-cluster row and matching MIF performance requirement to the little-cluster DVFS Manager table.
+- Added the matching MIF-performance constraint entry for the requested 2.002 GHz little-cluster envelope. This is **not** a fabricated CPU OPP: the CPU frequency/voltage table remains sourced from the device's runtime CAL/ECT and ASV data.
 - Raised the big-cluster Device Tree `max-freq` and `policy-max` ceiling to 2.886 GHz.
 - Applied the DTS changes to both N960F and N960N CrownLTE Device Trees.
 
 ## Protections intentionally preserved
 
-- No CPU voltage values were raised, guessed or hard-coded. ACME continues to obtain voltage data from the device-specific CAL/ASV/FVMAP tables.
+- No CPU voltage values were raised, guessed or hard-coded. ACME continues to obtain voltage data from the device-specific CAL/ASV/FVMAP tables. The requested 2.002 GHz little ceiling will only be exposed if the N960N firmware's CAL/ECT table contains a matching supported OPP; otherwise ACME clamps the effective ceiling to the highest real OPP.
 - Exynos OCP is not disabled or weakened. The existing `max-freq-wo-ocp = 0x1b5fd0` (1.794 GHz) remains unchanged.
 - Thermal trip points and CPU cooling maps are unchanged.
 - The existing active-big-core ceilings remain unchanged: dual = 2.295 GHz; triple/quad = 2.106 GHz. Therefore, 2.886 GHz is not a promise of sustained all-big-core frequency.
@@ -36,8 +36,12 @@ The original `note9-oc` branch was not modified. The backup branch points to the
 
 Before testing the OC image, build and keep a known-good boot image/flashable ZIP from `note9-oc-pre-oc-20261229`. Keep it on storage accessible from recovery, and make sure the device's recovery/Download Mode restoration path is available. If the OC image does not boot, restore the known-good baseline image/ZIP. The source backup branch is not itself a bootable recovery image.
 
+## Reference comparison
+
+The Duhan DS-ACK V1.9 release notes document a 1.950 GHz Little-cluster OC and 1.924/2.002 GHz Big-cluster ceilings. That is evidence for a 1.950 GHz Little target in that release, not proof that 2.002 GHz is present in every N960N firmware CAL/ECT table. This branch therefore does not invent a 2.002 GHz CPU OPP or voltage.
+
 ## Validation status
 
-The edited source files have been read back and checked for the target ceilings, preserved OCP and active-core caps, and accidental duplicate DTS terminators. The CI workflow has source-level preflight checks.
+The edited source files have been read back and checked for the CAL/ECT ceiling clamp, policy-max clamp, requested ceilings, one `Q-Kernel` local-version source, preserved OCP and active-core caps, and accidental duplicate DTS terminators. The CI workflow has source-level preflight checks. The workflow has not yet been run.
 
 **No full kernel build, DTB build, first boot or hardware stability test has been completed here.** Source-level edits cannot guarantee that a particular Exynos9810 sample will boot or remain stable at these frequency ceilings. Treat this branch as experimental until the build completes and it is tested on the actual device.
