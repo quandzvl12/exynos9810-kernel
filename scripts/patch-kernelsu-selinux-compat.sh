@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Apply the small KernelSU-Next SELinux compatibility fix needed by this
-# Exynos9810 Linux 4.9 tree. Safe to run more than once.
+# Apply the Exynos9810 Linux 4.9 SELinux compatibility logic used by
+# Duhan's KernelSU-Next legacy integration. Safe to run more than once.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,20 +25,20 @@ old = """static void reset_avc_cache()
 
 new = """static void reset_avc_cache()
 {
-#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \\
-    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#if defined(KSU_COMPAT_USE_SELINUX_STATE)
 \tu32 seqno = selinux_state.ss ? ++selinux_state.ss->latest_granting : 1;
 #else
-\t/* Linux 4.9 has no selinux_state; use the legacy AVC reset sequence. */
-\tu32 seqno = 0;
+\t/* 4.9: no selinux_state; use a monotonic local seqno for AVC/policyload notifications */
+\tstatic u32 ksu_avc_seqno = 1;
+\tu32 seqno = ++ksu_avc_seqno;
 #endif
 """
 
 if new in source:
-    print("[KSU compat] Linux 4.9 SELinux compatibility already applied.")
+    print("[KSU compat] Duhan-style Linux 4.9 AVC sequence fix already applied.")
 elif old in source:
     path.write_text(source.replace(old, new, 1))
-    print("[KSU compat] Patched KernelSU-Next reset_avc_cache() for Linux 4.9.")
+    print("[KSU compat] Applied Duhan-style Linux 4.9 AVC sequence fix.")
 else:
     raise SystemExit(
         "[KSU compat] Unexpected rules.c layout; refusing an unsafe edit."
