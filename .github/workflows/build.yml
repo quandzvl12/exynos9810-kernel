@@ -36,7 +36,6 @@ jobs:
       # .gitmodules in this repo maps the wrong path (KernelSU), so the normal
       # submodule checkout fails. Fetch the pinned KernelSU-Next commit by hand.
       - name: Fetch KernelSU-Next (Duhan v3.4.2, Linux 4.9)
-        if: inputs.ksu == 'y'
         run: |
           set -euo pipefail
           SHA=$(git ls-tree HEAD KernelSU-Next | awk '{print $3}')
