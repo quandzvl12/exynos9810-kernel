@@ -41,7 +41,7 @@ CR_DTB=$CR_DIR/arch/$CR_ARCH/boot/dtb.img
 CR_DEFCONFIG=$CR_DIR/arch/$CR_ARCH/configs
 # Kernel Name and Version
 CR_VERSION=V1.12
-CR_NAME=DS-ACK
+CR_NAME=Q-Kernel
 # Thread count
 CR_JOBS=$(nproc --all)
 # Target Android version
@@ -359,7 +359,7 @@ BUILD_ZIMAGE()
 	echo "----------------------------------------------"
 	echo " "
 	echo "Building zImage for $CR_VARIANT"
-	export LOCALVERSION=-$CR_IMAGE_NAME
+	export LOCALVERSION=-Q-Kernel
 	echo "Make $CR_CONFIG"
 	$compile $CR_CONFIG
 	echo "Make Kernel with $CR_COMPILER_ARG"
