@@ -13,6 +13,27 @@
 
 These are requested upper ceilings, not fixed-frequency locks or guaranteed OPPs. ACME now clamps each requested ceiling to the lower of the device's CAL/ECT maximum and any Device Tree `max-freq` ceiling. The effective value is logged at boot. Actual frequencies still depend on the OPP table, scheduler demand, active-core-count limits, OCP and thermal cooling.
 
+## Runtime evidence from the target N960N
+
+The Termux sysfs output supplied for this device shows:
+
+- Little policy0 (CPUs 0-3): available CAL/ECT OPP list includes **2,002,000 kHz**, and `cpuinfo_max_freq` is **2,002,000 kHz**.
+- Big policy4 (CPUs 4-7): available OPP list includes **2,886,000 kHz**, and `cpuinfo_max_freq` is **2,886,000 kHz**.
+- The reported `scaling_max_freq` values (Little 1,456,000 kHz; Big 1,261,000 kHz) were explicitly set by the device owner and are not treated as kernel ceiling failures.
+
+This confirms the running firmware exposes the requested top OPPs in the CPUFreq table. It does not establish that the device can sustain those frequencies under load. The current shell also reports no `su` program, so it cannot write privileged CPUFreq controls until a working root-capable kernel is installed.
+
+## KernelSU-Next integration
+
+The experimental branch now follows the Duhan DS-ACK `duhan-(4.9.337)` integration:
+
+- KernelSU-Next submodule is pinned to `b933b1f728116a456fbebf27b6a8772a640cdf23`.
+- The exact `patches/kernelsu-next-v3.4.2-exynos9810.patch` from Duhan is vendored and applied by both the workflow preflight and `apollo.sh`.
+- The patch ports legacy Linux 4.9 SELinux / sepolicy interfaces and reports UAPI 5 for the released v3.4.2 Manager.
+- `KSU_VERSION_TAG_OVERRIDE=v3.4.2`, `KSU_VERSION_OVERRIDE=33355`, and manual hooks are kept in sync with Duhan's build setup.
+
+This replaces the earlier narrow local SELinux shim; it is not an independent or partial rewrite of Duhan's patch.
+
 ## What changed
 
 - Set the ACME/ECT maximum for the little cluster to 2,002,000 kHz.
