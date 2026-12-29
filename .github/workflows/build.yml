@@ -86,6 +86,11 @@ jobs:
           test -x "../compiler/${CLANG_DIR_NAME}/bin/clang"
           "../compiler/${CLANG_DIR_NAME}/bin/clang" --version | head -1
 
+      - name: Patch KernelSU-Next SELinux compatibility for Linux 4.9
+        if: inputs.ksu == 'y'
+        run: |
+          bash scripts/patch-kernelsu-selinux-compat.sh
+
       - name: Validate CPU OC tables and preserved protections
         run: |
           set -euo pipefail
@@ -99,6 +104,9 @@ jobs:
           test "$(grep -c '^CONFIG_LOCALVERSION=' arch/arm64/configs/exynos9810_defconfig)" -eq 1
           grep -q '^# CONFIG_LOCALVERSION_AUTO is not set$' arch/arm64/configs/exynos9810_defconfig
           grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild
+          if [ "${{ inputs.ksu }}" = "y" ]; then
+            grep -q 'Linux 4.9 has no selinux_state' KernelSU-Next/kernel/selinux/rules.c
+          fi
 
           for dts in \
             arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts \
