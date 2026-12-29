@@ -1249,41 +1249,45 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 							  struct device_node *dn)
 {
 	unsigned int val;
+	unsigned int supported_max_freq;
+	unsigned long requested_max_freq;
 	int ret;
 
 	mutex_init(&domain->lock);
 
-	/* Initialize frequency scaling */
+	/* Initialize frequency scaling from the device's CAL/ECT data. */
 	domain->max_freq = cal_dfs_get_max_freq(domain->cal_id);
 	domain->min_freq = cal_dfs_get_min_freq(domain->cal_id);
+	supported_max_freq = domain->max_freq;
 
 	/*
-	 * If max-freq property exists in device tree, max frequency is
-	 * selected to smaller one between the value defined in device
-	 * tree and CAL. In case of min-freq, min frequency is selected
-	 * to bigger one.
+	 * Never advertise a ceiling above either the CAL/ECT OPP ceiling or
+	 * an explicit Device Tree ceiling. A max-frequency request changes
+	 * the limit only; it does not create a new frequency/voltage OPP.
 	 */
-	#ifndef CONFIG_EXYNOS_HOTPLUG_GOVERNOR
 	if (!of_property_read_u32(dn, "max-freq", &val))
-		domain->max_freq = min(domain->max_freq, val);
-	#endif
+		supported_max_freq = min(supported_max_freq, val);
 	if (!of_property_read_u32(dn, "min-freq", &val))
 		domain->min_freq = max(domain->min_freq, val);
-	#ifdef CONFIG_SEC_PM
-	if (!of_property_read_u32(dn, "max-freq", &val))
-		domain->max_usable_freq = min(domain->max_freq, val);
-	#endif
 
 	if (domain->id == 0) {
-		domain->max_usable_freq = arg_cpu_max_c1;
-		domain->max_freq = arg_cpu_max_c1;
+		requested_max_freq = arg_cpu_max_c1;
+		domain->max_freq = min_t(unsigned int, requested_max_freq,
+					 supported_max_freq);
+		domain->max_usable_freq = domain->max_freq;
 		domain->min_usable_freq = arg_cpu_min_c1;
 		domain->min_freq = arg_cpu_min_c1;
+		pr_info("ACME: little max requested=%lu, CAL/DT max=%u, effective=%u kHz\\n",
+			requested_max_freq, supported_max_freq, domain->max_freq);
 	} else if (domain->id == 1) {
-		domain->max_usable_freq = arg_cpu_max_c2;
-		domain->max_freq = arg_cpu_max_c2;
+		requested_max_freq = arg_cpu_max_c2;
+		domain->max_freq = min_t(unsigned int, requested_max_freq,
+					 supported_max_freq);
+		domain->max_usable_freq = domain->max_freq;
 		domain->min_usable_freq = arg_cpu_min_c2;
 		domain->min_freq = arg_cpu_min_c2;
+		pr_info("ACME: big max requested=%lu, CAL/DT max=%u, effective=%u kHz\\n",
+			requested_max_freq, supported_max_freq, domain->max_freq);
 	}
 
 	domain->boot_freq = cal_dfs_get_boot_freq(domain->cal_id);
