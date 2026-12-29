@@ -228,6 +228,8 @@ else
      rm -rf $CR_DIR/.config
      rm -rf $CR_DIR/.version
 fi
+# Prevent a stale saved SCM suffix from being appended to CONFIG_LOCALVERSION.
+rm -f "$CR_DIR/.scmversion"
 }
 
 # Kernel Name Function
@@ -301,6 +303,12 @@ BUILD_GENERATE_CONFIG()
   # Apollo Custom defconfig
   echo " Apollo	- $CR_CONFIG_APOLLO "
   cat $CR_DEFCONFIG/$CR_CONFIG_APOLLO >> $CR_DEFCONFIG/tmp_defconfig
+  # Use one authoritative kernel release suffix for all device variants.
+  sed -i '/^CONFIG_LOCALVERSION=/d; /^# CONFIG_LOCALVERSION is not set$/d; /^CONFIG_LOCALVERSION_AUTO=/d; /^# CONFIG_LOCALVERSION_AUTO is not set$/d' "$CR_DEFCONFIG/tmp_defconfig"
+  printf '\nCONFIG_LOCALVERSION="-%s"\n# CONFIG_LOCALVERSION_AUTO is not set\n' "$CR_NAME" >> "$CR_DEFCONFIG/tmp_defconfig"
+  [ "$(grep -c '^CONFIG_LOCALVERSION=' "$CR_DEFCONFIG/tmp_defconfig")" -eq 1 ]
+  ! grep -q '^CONFIG_LOCALVERSION_AUTO=y' "$CR_DEFCONFIG/tmp_defconfig"
+
   # Selinux Never Enforce all targets
   if [ $CR_SELINUX = "1" ]; then
     echo " Building SELinux Permissive Kernel"
