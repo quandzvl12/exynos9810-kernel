@@ -1188,7 +1188,7 @@ static __init int cpufreq_read_mif_min(char *mif_min)
 }
 __setup("mif_min=", cpufreq_read_mif_min);
 
-unsigned long arg_cpu_max_c1 = 1794000;
+unsigned long arg_cpu_max_c1 = 2002000;
 
 static int __init cpufreq_read_cpu_max_c1(char *cpu_max_c1)
 {
@@ -1206,13 +1206,12 @@ static int __init cpufreq_read_cpu_max_c1(char *cpu_max_c1)
 __setup("cpu_max_c1=", cpufreq_read_cpu_max_c1);
 
 /*
- * Keep the full stock big-cluster table (same as upstream and CrownTrail).
- * Cutting the table changes cpuinfo_max_freq and the scheduler/governor
- * scaling. The 2106 MHz ceiling is applied from the dts instead
- * (hotplug_governor quad_freq/triple_freq, max-freq, policy-max).
+ * Keep the complete CAL/ECT big-cluster OPP list. The ECT-backed ceiling
+ * is 2.886 GHz; active-core-count caps remain in the Device Tree
+ * (dual_freq / triple_freq / quad_freq). OCP and thermal limits are unchanged.
  * Override at boot with cpu_max_c2=<kHz>.
  */
-unsigned long arg_cpu_max_c2 = 2704000;
+unsigned long arg_cpu_max_c2 = 2886000;
 
 static __init int cpufreq_read_cpu_max_c2(char *cpu_max_c2)
 {
