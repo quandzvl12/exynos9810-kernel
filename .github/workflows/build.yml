@@ -53,7 +53,12 @@ jobs:
           git -C KernelSU-Next checkout -q "$SHA"
           test "$(git -C KernelSU-Next rev-parse HEAD)" = "$SHA"
           test -f KernelSU-Next/kernel/Kbuild
-          grep -Eq '^#define KERNEL_SU_UAPI_VERSION 5
+          grep -Fq 'KERNEL_SU_UAPI_VERSION 5' KernelSU-Next/uapi/supercall.h
+          grep -q 'CONFIG_KSU_MANUAL_HOOK' KernelSU-Next/kernel/Kbuild
+          KSU_GIT_VERSION=$(git -C KernelSU-Next rev-list --count HEAD)
+          KSU_VERSION=$((30000 + KSU_GIT_VERSION + 289))
+          echo "KernelSU-Next version=$KSU_VERSION, UAPI=5"
+          test "$KSU_VERSION" -ge 33188
 
       - name: Install build dependencies
         run: |
