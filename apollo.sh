@@ -370,6 +370,26 @@ BUILD_ZIMAGE()
 	export LOCALVERSION=
 	echo "Make $CR_CONFIG"
 	$compile $CR_CONFIG
+
+	# Verify the effective release string after Kconfig/defconfig is applied.
+	# This prevents a duplicated -Q-Kernel suffix from being packed into boot.img.
+	if ! grep -Fxq "CONFIG_LOCALVERSION=\"-$CR_NAME\"" "$CR_DIR/.config"; then
+		echo "Invalid CONFIG_LOCALVERSION in generated .config"
+		grep '^CONFIG_LOCALVERSION' "$CR_DIR/.config" || true
+		exit 1
+	fi
+	if grep -q '^CONFIG_LOCALVERSION_AUTO=y' "$CR_DIR/.config"; then
+		echo "CONFIG_LOCALVERSION_AUTO must be disabled for a reproducible kernel name"
+		exit 1
+	fi
+	KERNEL_RELEASE=$($compile -s kernelrelease)
+	EXPECTED_KERNEL_RELEASE="4.9.337-$CR_NAME"
+	if [ "$KERNEL_RELEASE" != "$EXPECTED_KERNEL_RELEASE" ]; then
+		echo "Kernel release mismatch: expected '$EXPECTED_KERNEL_RELEASE', got '$KERNEL_RELEASE'"
+		exit 1
+	fi
+	echo "Verified kernel release: $KERNEL_RELEASE"
+
 	echo "Make Kernel with $CR_COMPILER_ARG"
 	$compile -j$CR_JOBS
 	if ! $compile -j"$CR_JOBS"; then
