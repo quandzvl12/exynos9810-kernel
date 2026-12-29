@@ -367,6 +367,9 @@ BUILD_ZIMAGE()
 	echo "----------------------------------------------"
 	echo " "
 	echo "Building zImage for $CR_VARIANT"
+	if [[ "$CR_KSU" =~ ^[yY]$ ]]; then
+		bash "$CR_DIR/scripts/patch-kernelsu-selinux-compat.sh"
+	fi
 	export LOCALVERSION=
 	echo "Make $CR_CONFIG"
 	$compile $CR_CONFIG
@@ -391,7 +394,6 @@ BUILD_ZIMAGE()
 	echo "Verified kernel release: $KERNEL_RELEASE"
 
 	echo "Make Kernel with $CR_COMPILER_ARG"
-	$compile -j$CR_JOBS
 	if ! $compile -j"$CR_JOBS"; then
     echo "Image Failed to Compile"
     echo "Abort"
