@@ -2894,27 +2894,27 @@ static void displayport_aux_sel(struct displayport_device *displayport)
 {
 	if (gpio_is_valid(displayport->gpio_usb_dir) &&
 			gpio_is_valid(displayport->gpio_sw_sel)) {
-		#ifdef CONFIG_MACH_EXYNOS9810_R7
-		#ifdef CONFIG_MACH_EXYNOS9810_R7
+#ifdef CONFIG_MACH_EXYNOS9810_R7
 		displayport->dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);
-		#else
+#else
+		/* S9/S9+/Note9 use the non-inverted CC direction. */
 		displayport->dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);
-		#endif
-		#else
-		/* S9/S9+/Note9 use the non-inverted CC direction */
-		displayport->dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);
-		#endif
+#endif
 		gpio_direction_output(displayport->gpio_sw_sel, !(displayport->dp_sw_sel));
 		displayport_info("Get direction from ccic %d\n", displayport->dp_sw_sel);
 #ifdef CONFIG_SEC_DISPLAYPORT_BIGDATA
-		secdp_bigdata_save_item(BD_ORIENTATION,	displayport->dp_sw_sel ? "CC2" : "CC1");
+		secdp_bigdata_save_item(BD_ORIENTATION, displayport->dp_sw_sel ? "CC2" : "CC1");
 #endif
 	} else if (gpio_is_valid(displayport->gpio_usb_dir)) {
-		/* for old H/W - AUX switch is controlled by CCIC */
+		/* Old hardware without an AUX switch follows the same board polarity. */
+#ifdef CONFIG_MACH_EXYNOS9810_R7
 		displayport->dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);
+#else
+		displayport->dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);
+#endif
 		displayport_info("Get Direction From CCIC %d\n", !displayport->dp_sw_sel);
 #ifdef CONFIG_SEC_DISPLAYPORT_BIGDATA
-		secdp_bigdata_save_item(BD_ORIENTATION,	displayport->dp_sw_sel ? "CC2" : "CC1");
+		secdp_bigdata_save_item(BD_ORIENTATION, displayport->dp_sw_sel ? "CC2" : "CC1");
 #endif
 	}
 }
@@ -2953,6 +2953,10 @@ static int usb_typec_displayport_notification(struct notifier_block *nb,
 
 	if (usb_typec_info.dest != CCIC_NOTIFY_DEV_DP)
 		return 0;
+
+	/* Keep the CCIC state current even when the event queue is disabled. */
+	if (usb_typec_info.id == CCIC_NOTIFY_ID_DP_CONNECT)
+		displayport->ccic_cable_state = usb_typec_info.sub1;
 
 	displayport_dbg("%s: action (%ld) dump(0x%01x, 0x%01x, 0x%02x, 0x%04x, 0x%04x, 0x%04x)\n",
 			__func__, action, usb_typec_info.src, usb_typec_info.dest, usb_typec_info.id,
