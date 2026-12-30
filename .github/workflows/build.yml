@@ -196,6 +196,229 @@ jobs:
           grep -Fq 'pr_booster("ib_release_booster' drivers/input/input_booster_lsi.c
           ! grep -Fq 'pr_info(" ib_set_booster' drivers/input/input_booster_lsi.c
           ! grep -Fq 'pr_info("ib_release_booster' drivers/input/input_booster_lsi.c
+          grep -q '^config PROCESS_RECLAIM
+
+          echo "CPU OC ceilings and OCP/multi-core protections verified."
+
+      # apollo.sh is interactive. Answers in order:
+      # target (3 = Note9 INTL, 6 = Note9 KOR), compiler (3 = Google clang 18),
+      # SELinux, KernelSU, clean build (n).
+      - name: Build (apollo.sh)
+        env:
+          TERM: xterm
+          KSU_VERSION_OVERRIDE: "33355"
+        run: |
+          set -euo pipefail
+
+          chmod +x apollo.sh Apollo/A.I.K/*.sh || true
+
+          if [ "$BUILD_DEVICE" = "N960N" ]; then
+            TARGET=6
+          else
+            TARGET=3
+          fi
+
+          bash -n apollo.sh
+
+          printf '%s\n' \
+            "$TARGET" \
+            "3" \
+            "$BUILD_SELINUX" \
+            "$BUILD_KSU" \
+            "n" |
+              bash apollo.sh 2>&1 | tee build.log
+
+          ls -l Apollo/Product/*.img
+      # apollo.sh only builds a ZIP for "all devices" (6 builds). For a single
+      # Note9 we take the kernel + dtb back out of the boot.img it just made
+      # and put them in the same installer, using them directly (no bsdiff base).
+      - name: Package flashable ZIP (Note9 only)
+        run: |
+          set -e
+          VARIANT="$BUILD_DEVICE"
+          IMG=$(ls Apollo/Product/*.img | head -1)
+          NAME=$(basename "$IMG" .img)
+          cp "$IMG" /tmp/note9.img
+
+          UB=Apollo/A.I.K/bin/linux/x86_64/unpackbootimg
+          chmod +x "$UB"
+          rm -rf /tmp/ub && mkdir -p /tmp/ub
+          "$UB" -i /tmp/note9.img -o /tmp/ub/
+          test -s /tmp/ub/note9.img-zImage
+          test -s /tmp/ub/note9.img-dtb
+
+          rm -rf pkg && cp -r Apollo/kernelzip pkg
+          cp /tmp/ub/note9.img-zImage "pkg/floyd/${VARIANT}-kernel"
+          cp /tmp/ub/note9.img-dtb "pkg/floyd/${VARIANT}-dtb"
+
+          python3 - "$VARIANT" "$NAME" <<'PY'
+          import re, sys
+          variant, name = sys.argv[1], sys.argv[2]
+          p = "pkg/META-INF/com/google/android/update-binary"
+          s = open(p).read()
+          s = s.replace("grep '[GN]96[05][FN]'", "grep '%s'" % variant, 1)
+          block = (
+              'ui_print "Detecting device..."\n'
+              "    if echo $device | grep '%(v)s'; then\n"
+              '        ui_print "- Note9 %(v)s detected"\n'
+              "        mv %(v)s-kernel kernel\n"
+              "        mv %(v)s-dtb extra\n"
+              "        sleep 1\n"
+              "    else\n"
+              '        ui_print "! Device is not supported"\n'
+              '        ui_print "Aborting..."\n'
+              "        sleep 1\n"
+              "        exit 1\n"
+              "    fi\n\n    "
+          ) % {"v": variant}
+          s, n = re.subn(r'ui_print "Detecting device\.\.\."\n.*?(?=ui_print "- Installing DS-ACK-V1 Kernel")', lambda m: block, s, count=1, flags=re.S)
+          assert n == 1, "installer detection block not found"
+          s = s.replace("fkv", name)
+          open(p, "w").write(s)
+          PY
+
+          bash -n pkg/META-INF/com/google/android/update-binary
+          rm -f pkg/floyd/tools/bsdiff
+          (cd pkg && zip -r9 "../Apollo/Product/${NAME}.zip" .)
+          unzip -l "Apollo/Product/${NAME}.zip" | tail -12
+
+      - name: Upload kernel ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-kernel-zip
+          path: Apollo/Product/*.zip
+          if-no-files-found: error
+
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-boot-img
+          path: Apollo/Product/*.img
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+ mm/Kconfig
+          grep -q '^CONFIG_PROCESS_RECLAIM=y
+
+          echo "CPU OC ceilings and OCP/multi-core protections verified."
+
+      # apollo.sh is interactive. Answers in order:
+      # target (3 = Note9 INTL, 6 = Note9 KOR), compiler (3 = Google clang 18),
+      # SELinux, KernelSU, clean build (n).
+      - name: Build (apollo.sh)
+        env:
+          TERM: xterm
+          KSU_VERSION_OVERRIDE: "33355"
+        run: |
+          set -euo pipefail
+
+          chmod +x apollo.sh Apollo/A.I.K/*.sh || true
+
+          if [ "$BUILD_DEVICE" = "N960N" ]; then
+            TARGET=6
+          else
+            TARGET=3
+          fi
+
+          bash -n apollo.sh
+
+          printf '%s\n' \
+            "$TARGET" \
+            "3" \
+            "$BUILD_SELINUX" \
+            "$BUILD_KSU" \
+            "n" |
+              bash apollo.sh 2>&1 | tee build.log
+
+          ls -l Apollo/Product/*.img
+      # apollo.sh only builds a ZIP for "all devices" (6 builds). For a single
+      # Note9 we take the kernel + dtb back out of the boot.img it just made
+      # and put them in the same installer, using them directly (no bsdiff base).
+      - name: Package flashable ZIP (Note9 only)
+        run: |
+          set -e
+          VARIANT="$BUILD_DEVICE"
+          IMG=$(ls Apollo/Product/*.img | head -1)
+          NAME=$(basename "$IMG" .img)
+          cp "$IMG" /tmp/note9.img
+
+          UB=Apollo/A.I.K/bin/linux/x86_64/unpackbootimg
+          chmod +x "$UB"
+          rm -rf /tmp/ub && mkdir -p /tmp/ub
+          "$UB" -i /tmp/note9.img -o /tmp/ub/
+          test -s /tmp/ub/note9.img-zImage
+          test -s /tmp/ub/note9.img-dtb
+
+          rm -rf pkg && cp -r Apollo/kernelzip pkg
+          cp /tmp/ub/note9.img-zImage "pkg/floyd/${VARIANT}-kernel"
+          cp /tmp/ub/note9.img-dtb "pkg/floyd/${VARIANT}-dtb"
+
+          python3 - "$VARIANT" "$NAME" <<'PY'
+          import re, sys
+          variant, name = sys.argv[1], sys.argv[2]
+          p = "pkg/META-INF/com/google/android/update-binary"
+          s = open(p).read()
+          s = s.replace("grep '[GN]96[05][FN]'", "grep '%s'" % variant, 1)
+          block = (
+              'ui_print "Detecting device..."\n'
+              "    if echo $device | grep '%(v)s'; then\n"
+              '        ui_print "- Note9 %(v)s detected"\n'
+              "        mv %(v)s-kernel kernel\n"
+              "        mv %(v)s-dtb extra\n"
+              "        sleep 1\n"
+              "    else\n"
+              '        ui_print "! Device is not supported"\n'
+              '        ui_print "Aborting..."\n'
+              "        sleep 1\n"
+              "        exit 1\n"
+              "    fi\n\n    "
+          ) % {"v": variant}
+          s, n = re.subn(r'ui_print "Detecting device\.\.\."\n.*?(?=ui_print "- Installing DS-ACK-V1 Kernel")', lambda m: block, s, count=1, flags=re.S)
+          assert n == 1, "installer detection block not found"
+          s = s.replace("fkv", name)
+          open(p, "w").write(s)
+          PY
+
+          bash -n pkg/META-INF/com/google/android/update-binary
+          rm -f pkg/floyd/tools/bsdiff
+          (cd pkg && zip -r9 "../Apollo/Product/${NAME}.zip" .)
+          unzip -l "Apollo/Product/${NAME}.zip" | tail -12
+
+      - name: Upload kernel ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-kernel-zip
+          path: Apollo/Product/*.zip
+          if-no-files-found: error
+
+      - name: Upload boot image
+        uses: actions/upload-artifact@v4
+        with:
+          name: note9-boot-img
+          path: Apollo/Product/*.img
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+ arch/arm64/configs/apollo_defconfig
+          grep -Fq 'struct vm_area_struct *target_vma;' include/linux/rmap.h
+          grep -Fq 'target_vma = vma' mm/rmap.c
+          grep -Fq 'reclaim_pages_from_list(&page_list, vma)' fs/proc/task_mmu.c
+          grep -Fq 'REG("reclaim", S_IWUSR, proc_reclaim_operations)' fs/proc/base.c
+          grep -Fq 'extern const struct file_operations proc_reclaim_operations;' fs/proc/internal.h
+          grep -Fq 'sc->target_vma' mm/vmscan.c
+          grep -Fq 'try_to_unmap(page, ttu_flags | TTU_SPLIT_HUGE_PMD, NULL)' mm/huge_memory.c
+          grep -Fq 'TTU_MIGRATION|TTU_IGNORE_MLOCK|TTU_IGNORE_ACCESS, NULL)' mm/migrate.c
+          grep -Fq '#define try_to_unmap(page, refs, vma) SWAP_FAIL' include/linux/rmap.h
 
           echo "CPU OC ceilings and OCP/multi-core protections verified."
 
