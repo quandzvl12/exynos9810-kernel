@@ -1772,8 +1772,10 @@ static ssize_t reclaim_write(struct file *file, const char __user *buf,
 			return -EINVAL;
 		start = (unsigned long)start64;
 
+		if (!type_buf)
+			return -EINVAL;
 		type_buf = strim(type_buf);
-		if (!type_buf || !*type_buf)
+		if (!*type_buf)
 			return -EINVAL;
 		len64 = memparse(type_buf, &endp);
 		if (*endp || len64 > ULONG_MAX ||
