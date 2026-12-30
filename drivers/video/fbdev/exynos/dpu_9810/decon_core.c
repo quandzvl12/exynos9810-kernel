@@ -2994,7 +2994,7 @@ static int decon_ioctl(struct fb_info *info, unsigned int cmd,
 				   offsetof(struct decon_win_config_data_nodsu, extra)) ||
 		    copy_from_user(&win_data.extra, &udata->extra,
 				   sizeof(struct decon_win_config_extra))) {
-			decon_err("DECON:ERR:%s:failed to copy nodsu win config data\\n", __func__);
+			decon_err("DECON:ERR:%s:failed to copy nodsu win config data\n", __func__);
 			ret = -EFAULT;
 			break;
 		}
