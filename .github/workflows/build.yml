@@ -120,6 +120,7 @@ jobs:
             grep -q 'CR_KSU_PIN=b933b1f728116a456fbebf27b6a8772a640cdf23' apollo.sh
             grep -q 'KSU_VERSION_OVERRIDE=33355' apollo.sh
             grep -q 'KSU_VERSION_TAG_OVERRIDE=$CR_KSU_TAG' apollo.sh
+            ! grep -q 'ksu_handle_devpts' drivers/tty/pty.c
           fi
 
           for dts in \
