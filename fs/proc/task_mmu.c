@@ -15,6 +15,9 @@
 #include <linux/mmu_notifier.h>
 #include <linux/page_idle.h>
 #include <linux/shmem_fs.h>
+#include <linux/mm_inline.h>
+#include <linux/ctype.h>
+#include <linux/freezer.h>
 
 #include <asm/elf.h>
 #include <asm/uaccess.h>
@@ -1647,6 +1650,201 @@ const struct file_operations proc_pagemap_operations = {
 	.release	= pagemap_release,
 };
 #endif /* CONFIG_PROC_PAGE_MONITOR */
+
+#ifdef CONFIG_PROCESS_RECLAIM
+static int reclaim_pte_range(pmd_t *pmd, unsigned long addr,
+				unsigned long end, struct mm_walk *walk)
+{
+	struct vm_area_struct *vma = walk->private;
+	pte_t *pte, ptent;
+	spinlock_t *ptl;
+	struct page *page;
+	LIST_HEAD(page_list);
+	int isolated;
+
+	split_huge_pmd(vma, pmd, addr);
+	if (pmd_trans_unstable(pmd))
+		return 0;
+
+cont:
+	if (rwsem_is_contended(&walk->mm->mmap_sem) || pm_freezing)
+		return -1;
+
+	isolated = 0;
+	pte = pte_offset_map_lock(vma->vm_mm, pmd, addr, &ptl);
+	for (; addr != end; pte++, addr += PAGE_SIZE) {
+		ptent = *pte;
+		if (!pte_present(ptent))
+			continue;
+
+		page = vm_normal_page(vma, addr, ptent);
+		if (!page)
+			continue;
+
+		/* Do not let reclaim of a KSM page affect other processes. */
+		if (PageKsm(page) || PageUnevictable(page) || !PageLRU(page))
+			continue;
+
+		if (isolate_lru_page(page))
+			continue;
+
+		/*
+		 * MADV_FREE clears the PTE dirty bit and marks the page lazyfree.
+		 * If it is touched again before reclaim, it must be put back.
+		 */
+		if (PageAnon(page) && !PageSwapBacked(page)) {
+			putback_lru_page(page);
+			continue;
+		}
+
+		list_add(&page->lru, &page_list);
+		inc_node_page_state(page, NR_ISOLATED_ANON +
+				page_is_file_cache(page));
+		isolated++;
+		if (isolated >= SWAP_CLUSTER_MAX) {
+			/* Keep pte - 1 pointing at the last PTE we handled. */
+			pte++;
+			addr += PAGE_SIZE;
+			break;
+		}
+	}
+	pte_unmap_unlock(pte - 1, ptl);
+	reclaim_pages_from_list(&page_list, vma);
+	if (addr != end)
+		goto cont;
+
+	cond_resched();
+	return 0;
+}
+
+enum reclaim_type {
+	RECLAIM_FILE,
+	RECLAIM_ANON,
+	RECLAIM_ALL,
+	RECLAIM_RANGE,
+};
+
+static ssize_t reclaim_write(struct file *file, const char __user *buf,
+				size_t count, loff_t *ppos)
+{
+	struct task_struct *task;
+	char buffer[200];
+	struct mm_struct *mm;
+	struct vm_area_struct *vma;
+	enum reclaim_type type;
+	char *type_buf;
+	struct mm_walk reclaim_walk = {
+		.pmd_entry = reclaim_pte_range,
+	};
+	unsigned long start = 0;
+	unsigned long end = 0;
+	int err = 0;
+
+	memset(buffer, 0, sizeof(buffer));
+	if (count > sizeof(buffer) - 1)
+		count = sizeof(buffer) - 1;
+	if (copy_from_user(buffer, buf, count))
+		return -EFAULT;
+
+	type_buf = strstrip(buffer);
+	if (!strcmp(type_buf, "file"))
+		type = RECLAIM_FILE;
+	else if (!strcmp(type_buf, "anon"))
+		type = RECLAIM_ANON;
+	else if (!strcmp(type_buf, "all"))
+		type = RECLAIM_ALL;
+	else if (isdigit((unsigned char)*type_buf))
+		type = RECLAIM_RANGE;
+	else
+		return -EINVAL;
+
+	if (type == RECLAIM_RANGE) {
+		char *token, *endp;
+		unsigned long long start64, len64;
+		unsigned long len;
+
+		token = strsep(&type_buf, " \t");
+		if (!token || !*token)
+			return -EINVAL;
+		start64 = memparse(token, &endp);
+		if (*endp || start64 > ULONG_MAX ||
+		    (start64 & ~((unsigned long long)PAGE_MASK)))
+			return -EINVAL;
+		start = (unsigned long)start64;
+
+		type_buf = strim(type_buf);
+		if (!type_buf || !*type_buf)
+			return -EINVAL;
+		len64 = memparse(type_buf, &endp);
+		if (*endp || len64 > ULONG_MAX ||
+		    len64 > ULONG_MAX - (PAGE_SIZE - 1))
+			return -EINVAL;
+
+		len = (unsigned long)(len64 + PAGE_SIZE - 1) & PAGE_MASK;
+		end = start + len;
+		if (end < start)
+			return -EINVAL;
+	}
+
+	task = get_proc_task(file->f_path.dentry->d_inode);
+	if (!task)
+		return -ESRCH;
+
+	mm = get_task_mm(task);
+	if (!mm) {
+		err = -EINVAL;
+		goto out;
+	}
+
+	reclaim_walk.mm = mm;
+	down_read(&mm->mmap_sem);
+	if (type == RECLAIM_RANGE) {
+		vma = find_vma(mm, start);
+		while (vma) {
+			if (vma->vm_start >= end)
+				break;
+			if (is_vm_hugetlb_page(vma)) {
+				vma = vma->vm_next;
+				continue;
+			}
+
+			reclaim_walk.private = vma;
+			err = walk_page_range(max(vma->vm_start, start),
+					min(vma->vm_end, end), &reclaim_walk);
+			if (err)
+				break;
+			vma = vma->vm_next;
+		}
+	} else {
+		for (vma = mm->mmap; vma; vma = vma->vm_next) {
+			reclaim_walk.private = vma;
+			if (is_vm_hugetlb_page(vma))
+				continue;
+			if (type == RECLAIM_ANON && vma->vm_file)
+				continue;
+			if (type == RECLAIM_FILE && !vma->vm_file)
+				continue;
+
+			err = walk_page_range(vma->vm_start, vma->vm_end,
+					&reclaim_walk);
+			if (err)
+				break;
+		}
+	}
+
+	flush_tlb_mm(mm);
+	up_read(&mm->mmap_sem);
+	mmput(mm);
+out:
+	put_task_struct(task);
+	return err ? err : count;
+}
+ 
+const struct file_operations proc_reclaim_operations = {
+	.write		= reclaim_write,
+	.llseek		= noop_llseek,
+};
+#endif
 
 #ifdef CONFIG_NUMA
 
