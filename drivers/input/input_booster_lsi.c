@@ -1,4 +1,6 @@
 #include <linux/input/input_booster.h>
+#include <linux/mutex.h>
+#include <linux/pm_qos.h>
 #include <linux/exynos-ucc.h>
 #include <linux/ehmp.h>
 
@@ -26,7 +28,7 @@ void set_ucc(int enable)
 	mutex_lock(&input_lock);
 
 	if (enable != current_ucc_boost) {
-		pr_booster("[Input Booster2] ******      set_ucc : %d ( %s )\n", enable, __FUNCTION__);
+
 		if (enable) {
 			ucc_add_request(&ucc_req, enable);
 		} else {
@@ -44,7 +46,7 @@ void set_hmp(int enable)
 	mutex_lock(&input_lock);
 
 	if (enable != current_hmp_boost) {
-		pr_booster("[Input Booster2] ******      set_ehmp : %d ( %s )\n", enable, __FUNCTION__);
+
 		if (enable) {
 			request_kernel_prefer_perf(STUNE_TOPAPP, 1);
 			request_kernel_prefer_perf(STUNE_FOREGROUND, 1);
