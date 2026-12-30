@@ -3001,7 +3001,7 @@ static int decon_ioctl(struct fb_info *info, unsigned int cmd,
 
 		ret = decon_set_win_config(decon, &win_data);
 		if (ret) {
-			decon_err("DECON:ERR:%s:failed to set win config\\n", __func__);
+			decon_err("DECON:ERR:%s:failed to set win config\n", __func__);
 			break;
 		}
 #if defined(CONFIG_DPU_2_0_RELEASE_FENCES)
