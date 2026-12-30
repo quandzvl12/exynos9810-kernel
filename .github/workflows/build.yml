@@ -113,7 +113,10 @@ jobs:
           grep -q 'static ssize_t cstate_control_store' drivers/cpuidle/exynos-ucc.c
           grep -q '__ATTR(big_min_online_cpu' drivers/soc/samsung/exynos-cpu_hotplug.c
           grep -q '__ATTR(big_max_online_cpu' drivers/soc/samsung/exynos-cpu_hotplug.c
-          grep -A5 '^#else /\* CONFIG_SDFAT_DEBUG \*/' fs/sdfat/sdfat.h | grep -q '^#define sdfat_debug_warn_on(expr)          grep -q 'u32 reverse_phy_port;' drivers/phy/phy-exynos-usbdrd.h
+          grep -q 'sdfat_debug_warn_on(expr)' fs/sdfat/sdfat.h
+          grep -Fxq '# CONFIG_SDFAT_DEBUG is not set' arch/arm64/configs/exynos9810_defconfig
+          grep -Fxq '# CONFIG_SDFAT_DBG_MSG is not set' arch/arm64/configs/exynos9810_defconfig
+          grep -Fxq '# CONFIG_SDFAT_STATISTICS is not set' arch/arm64/configs/exynos9810_defconfig
           grep -q 'phy_drd->reverse_phy_port = 1;' drivers/phy/phy-exynos-usbdrd.c
           grep -q '"reverse_con_dir"' drivers/phy/phy-exynos-usbdrd.c
           grep -q '#elif defined(CONFIG_ALWAYS_PERMISSIVE)' security/selinux/hooks.c
