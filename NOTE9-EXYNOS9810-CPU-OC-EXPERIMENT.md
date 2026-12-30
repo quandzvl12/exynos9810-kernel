@@ -30,6 +30,7 @@ The experimental branch now follows the Duhan DS-ACK `duhan-(4.9.337)` integrati
 - KernelSU-Next submodule is pinned to `b933b1f728116a456fbebf27b6a8772a640cdf23`.
 - The exact `patches/kernelsu-next-v3.4.2-exynos9810.patch` from Duhan is vendored and applied by both the workflow preflight and `apollo.sh`.
 - The patch ports legacy Linux 4.9 SELinux / sepolicy interfaces and reports UAPI 5 for the released v3.4.2 Manager.
+- Removed the stale legacy `ksu_handle_devpts` call from `drivers/tty/pty.c`; the Duhan 4.9.337 source has no such hook, and KernelSU-Next v3.4.2 does not export that symbol. The workflow now checks this condition before compiling.
 - `KSU_VERSION_TAG_OVERRIDE=v3.4.2`, `KSU_VERSION_OVERRIDE=33355`, and manual hooks are kept in sync with Duhan's build setup.
 
 This replaces the earlier narrow local SELinux shim; it is not an independent or partial rewrite of Duhan's patch.
