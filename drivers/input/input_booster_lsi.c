@@ -11,15 +11,15 @@ static struct ucc_req ucc_req = {
 };
 
 static DEFINE_MUTEX(input_lock);
-bool current_hmp_boost = INIT_ZERO;
-bool current_ucc_boost = INIT_ZERO;
+bool current_hmp_boost = false;
+bool current_ucc_boost = false;
 
 struct inform {
     void *qos;
     void (*set_func)(int);
     int release_value;
 };
-struct inform informations[MAX_RES_COUNT];
+struct inform informations[IB_VENDOR_RES_COUNT];
 
 void set_ucc(int enable)
 {
@@ -63,7 +63,7 @@ void ib_set_booster(int *qos_values)
 	int value = -1;
 	int res_type = 0;
 
-	for (res_type = 0; res_type < MAX_RES_COUNT; res_type++) {
+	for (res_type = 0; res_type < IB_VENDOR_RES_COUNT; res_type++) {
 		pr_info(" ib_set_booster qos_values[%d] : %d", res_type, qos_values[res_type]);
 		value = qos_values[res_type];
 
@@ -80,6 +80,8 @@ void ib_set_booster(int *qos_values)
 
 void ib_release_booster(int res_id)
 {
+	if (res_id < 0 || res_id >= IB_VENDOR_RES_COUNT)
+		return;
 	if (informations[res_id].qos) {
 		pm_qos_update_request(informations[res_id].qos, informations[res_id].release_value);
 	} else {
@@ -104,13 +106,15 @@ void input_booster_init_vendor(int *release_val)
 	informations[i++].set_func = set_hmp;
 	informations[i++].set_func = set_ucc;
 
-	for (i = 0; i < MAX_RES_COUNT; i++) {
+	for (i = 0; i < IB_VENDOR_RES_COUNT; i++) {
 		informations[i].release_value = release_val[i];
 	}
 }
 
 void input_booster_exit_vendor(void)
 {
+	set_hmp(0);
+	set_ucc(0);
 	pm_qos_remove_request(&cluster1_qos);
 	pm_qos_remove_request(&cluster0_qos);
 	pm_qos_remove_request(&mif_qos);
