@@ -2894,7 +2894,16 @@ static void displayport_aux_sel(struct displayport_device *displayport)
 {
 	if (gpio_is_valid(displayport->gpio_usb_dir) &&
 			gpio_is_valid(displayport->gpio_sw_sel)) {
+		#ifdef CONFIG_MACH_EXYNOS9810_R7
+		#ifdef CONFIG_MACH_EXYNOS9810_R7
+		displayport->dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);
+		#else
 		displayport->dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);
+		#endif
+		#else
+		/* S9/S9+/Note9 use the non-inverted CC direction */
+		displayport->dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);
+		#endif
 		gpio_direction_output(displayport->gpio_sw_sel, !(displayport->dp_sw_sel));
 		displayport_info("Get direction from ccic %d\n", displayport->dp_sw_sel);
 #ifdef CONFIG_SEC_DISPLAYPORT_BIGDATA

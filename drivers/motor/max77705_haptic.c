@@ -296,6 +296,7 @@ static int max77705_haptic_probe(struct platform_device *pdev)
 	drvdata->shdata = shdata;
 
 	shdata->intensity = MAX_INTENSITY;
+	shdata->force_touch_intensity = MAX_INTENSITY;
 	shdata->duty = shdata->max_duty = pdata->duty;
 	shdata->period = pdata->period;
 	shdata->max_timeout = pdata->max_timeout;

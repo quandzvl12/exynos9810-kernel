@@ -7426,8 +7426,9 @@ static void set_aod_rect(void *device_data)
 			sec->cmd_param[2], sec->cmd_param[3],
 			ts->irq_gpio_status, ts->irq_depth, desc->irq_count);
 
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 4; i++) {
 		ts->rect_data[i] = sec->cmd_param[i];
+	}
 
 	if (ts->aot_enable) {
 		ts->rect_data[0] = ts->plat_data->max_x + 1;
@@ -7571,7 +7572,6 @@ NG:
 	sec_cmd_set_cmd_exit(sec);
 }
 
-
 static void aot_enable(void *device_data)
 {
 	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
@@ -7633,7 +7633,6 @@ NG:
 	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
 	sec_cmd_set_cmd_exit(sec);
 }
-
 static void singletap_enable(void *device_data)
 {
 	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
