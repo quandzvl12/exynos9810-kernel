@@ -207,6 +207,13 @@ static int displayport_full_link_training(void)
 	struct displayport_device *displayport = get_displayport_drvdata();
 	struct decon_device *decon = get_decon_drvdata(2);
 
+#if defined(CONFIG_USB_TYPEC_MANAGER_NOTIFIER)
+	if (displayport->ccic_cable_state == CCIC_NOTIFY_DETACH) {
+		displayport_err("ccic cable is detached\n");
+		return -ENODEV;
+	}
+#endif
+
 	displayport_reg_dpcd_read_burst(DPCD_ADD_REVISION_NUMBER, DPCD_BUF_SIZE, val);
 	displayport_info("Full Link Training Start + : %02x %02x\n", val[1], val[2]);
 
@@ -1003,6 +1010,13 @@ static int displayport_link_training(void)
 	struct displayport_device *displayport = get_displayport_drvdata();
 	int ret = 0;
 
+#if defined(CONFIG_USB_TYPEC_MANAGER_NOTIFIER)
+	if (displayport->ccic_cable_state == CCIC_NOTIFY_DETACH) {
+		displayport_err("ccic cable is detached\n");
+		return -ENODEV;
+	}
+#endif
+
 	if (!displayport->hpd_current_state) {
 		displayport_info("hpd is low in link training\n");
 		return 0;
@@ -1087,6 +1101,13 @@ void displayport_hpd_changed(int state)
 		displayport_reg_init(); /* for AUX ch read/write. */
 		displayport->state = DISPLAYPORT_STATE_INIT;
 		usleep_range(10000, 11000);
+
+#if defined(CONFIG_USB_TYPEC_MANAGER_NOTIFIER)
+		if (displayport->ccic_cable_state == CCIC_NOTIFY_DETACH) {
+			displayport_err("ccic cable is detached\n");
+			goto HPD_FAIL;
+		}
+#endif
 
 #ifdef CONFIG_SEC_DISPLAYPORT_BIGDATA
 		if (displayport->dex_state == DEX_ON)
