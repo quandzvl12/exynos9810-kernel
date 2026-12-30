@@ -606,6 +606,7 @@ struct displayport_device {
 	bool dp_not_support;
 	bool ccic_link_conf;
 	bool ccic_hpd;
+	uint64_t ccic_cable_state;
 #endif
 	int hpd_current_state;
 	enum hotplug_state hpd_state;
