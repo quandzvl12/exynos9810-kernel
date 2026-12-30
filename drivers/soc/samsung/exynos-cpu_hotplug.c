@@ -288,9 +288,9 @@ static int do_cpu_hotplug(bool fast_hp)
 	cpumask_and(&disable_cpus, &disable_cpus, cpu_online_mask);
 
 	scnprintf(cpus_buf, sizeof(cpus_buf), "%*pbl", cpumask_pr_args(&enable_cpus));
-	pr_info("%s: enable_cpus=%s fast_hp=%d\n", __func__, cpus_buf, fast_hp);
+	pr_debug("%s: enable_cpus=%s fast_hp=%d\n", __func__, cpus_buf, fast_hp);
 	scnprintf(cpus_buf, sizeof(cpus_buf), "%*pbl", cpumask_pr_args(&disable_cpus));
-	pr_info("%s: disable_cpus=%s fast_hp=%d\n", __func__, cpus_buf, fast_hp);
+	pr_debug("%s: disable_cpus=%s fast_hp=%d\n", __func__, cpus_buf, fast_hp);
 
 	if (!cpumask_empty(&enable_cpus))
 		ret = do_cpu_up(enable_cpus, fast_hp);
