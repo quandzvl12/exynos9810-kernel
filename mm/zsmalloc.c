@@ -1082,7 +1082,7 @@ static void __free_zspage(struct zs_pool *pool, struct size_class *class,
 					&pool->pages_allocated);
 }
 
-static void free_zspage(struct zs_pool *pool, struct size_class *class,
+static bool free_zspage(struct zs_pool *pool, struct size_class *class,
 				struct zspage *zspage)
 {
 	VM_BUG_ON(get_zspage_inuse(zspage));
@@ -1090,11 +1090,12 @@ static void free_zspage(struct zs_pool *pool, struct size_class *class,
 
 	if (!trylock_zspage(zspage)) {
 		kick_deferred_free(pool);
-		return;
+		return false;
 	}
 
 	remove_zspage(class, zspage, ZS_EMPTY);
 	__free_zspage(pool, class, zspage);
+	return true;
 }
 
 /* Initialize a newly allocated zspage */
@@ -2024,13 +2025,16 @@ static void migrate_write_unlock(struct zspage *zspage)
 }
 
 /* Number of isolated subpage for *page migration* in this zspage */
-static void inc_zspage_isolation(struct zspage *zspage)
+static void inc_zspage_isolation(struct size_class *class, struct zspage *zspage)
 {
+	lockdep_assert_held(&class->lock);
 	zspage->isolated++;
 }
 
-static void dec_zspage_isolation(struct zspage *zspage)
+static void dec_zspage_isolation(struct size_class *class, struct zspage *zspage)
 {
+	lockdep_assert_held(&class->lock);
+	VM_BUG_ON(!zspage->isolated);
 	zspage->isolated--;
 }
 
@@ -2056,7 +2060,8 @@ static inline void zs_pool_dec_isolated(struct zs_pool *pool)
 	 * zs_unregister_migration().
 	 */
 	smp_mb__after_atomic();
-	if (atomic_long_read(&pool->isolated_pages) == 0 && pool->destroying)
+	if (atomic_long_read(&pool->isolated_pages) == 0 &&
+	    READ_ONCE(pool->destroying))
 		wake_up_all(&pool->migration_wait);
 }
 
@@ -2136,7 +2141,7 @@ bool zs_page_isolate(struct page *page, isolate_mode_t mode)
 		remove_zspage(class, zspage, fullness);
 	}
 
-	inc_zspage_isolation(zspage);
+	inc_zspage_isolation(class, zspage);
 	spin_unlock(&class->lock);
 
 	return true;
@@ -2172,8 +2177,11 @@ int zs_page_migrate(struct address_space *mapping, struct page *newpage,
 
 	spin_lock(&class->lock);
 	if (!get_zspage_inuse(zspage)) {
-		ret = -EBUSY;
-		goto unlock_class;
+		/*
+		 * Set "offset" to end of the page so that every loops
+		 * skips unnecessary object scanning.
+		 */
+		offset = PAGE_SIZE;
 	}
 
 	pos = offset;
@@ -2215,7 +2223,7 @@ int zs_page_migrate(struct address_space *mapping, struct page *newpage,
 	replace_sub_page(class, zspage, newpage, page);
 	get_page(newpage);
 
-	dec_zspage_isolation(zspage);
+	dec_zspage_isolation(class, zspage);
 
 	/*
 	 * Page migration is done so let's putback isolated zspage to
@@ -2254,7 +2262,6 @@ unpin_objects:
 		}
 	}
 	kunmap_atomic(s_addr);
-unlock_class:
 	spin_unlock(&class->lock);
 	migrate_write_unlock(zspage);
 
@@ -2280,7 +2287,7 @@ void zs_page_putback(struct page *page)
 	class = pool->size_class[class_idx];
 
 	spin_lock(&class->lock);
-	dec_zspage_isolation(zspage);
+	dec_zspage_isolation(class, zspage);
 	if (!is_zspage_isolated(zspage)) {
 		/*
 		 * Due to page_lock, we cannot free zspage immediately
@@ -2332,7 +2339,7 @@ static void wait_for_isolated_drain(struct zs_pool *pool)
 
 static void zs_unregister_migration(struct zs_pool *pool)
 {
-	pool->destroying = true;
+	WRITE_ONCE(pool->destroying, true);
 	/*
 	 * We need a memory barrier here to ensure global visibility of
 	 * pool->destroying. Thus pool->isolated pages will either be 0 in which
@@ -2379,6 +2386,8 @@ static void async_free_zspage(struct work_struct *work)
 		VM_BUG_ON(fullness != ZS_EMPTY);
 		class = pool->size_class[class_idx];
 		spin_lock(&class->lock);
+		/* Keep detached zspages counted as empty until they are freed. */
+		zs_stat_dec(class, CLASS_EMPTY, 1);
 		__free_zspage(pool, pool->size_class[class_idx], zspage);
 		spin_unlock(&class->lock);
 	}
@@ -2417,6 +2426,10 @@ static unsigned long zs_can_compact(struct size_class *class)
 	unsigned long obj_allocated = zs_stat_get(class, OBJ_ALLOCATED);
 	unsigned long obj_used = zs_stat_get(class, OBJ_USED);
 
+	lockdep_assert_held(&class->lock);
+
+	/* The deferred-free worker already owns reclamation of empty zspages. */
+	obj_allocated -= zs_stat_get(class, CLASS_EMPTY) * class->objs_per_zspage;
 	if (obj_allocated <= obj_used)
 		return 0;
 
@@ -2460,10 +2473,9 @@ static unsigned long __zs_compact(struct zs_pool *pool,
 			break;
 
 		putback_zspage(class, dst_zspage);
-		if (putback_zspage(class, src_zspage) == ZS_EMPTY) {
-			free_zspage(pool, class, src_zspage);
+		if (putback_zspage(class, src_zspage) == ZS_EMPTY &&
+		    free_zspage(pool, class, src_zspage))
 			pages_freed += class->pages_per_zspage;
-		}
 		spin_unlock(&class->lock);
 		cond_resched();
 		spin_lock(&class->lock);
@@ -2529,11 +2541,16 @@ static unsigned long zs_shrinker_count(struct shrinker *shrinker,
 	int i;
 	struct size_class *class;
 	unsigned long pages_to_free = 0;
+	unsigned long deadline;
 	struct zs_pool *pool = container_of(shrinker, struct zs_pool,
 			shrinker);
 	static unsigned long time_stamp;
 
-	if (!current_is_kswapd() || time_is_after_jiffies(time_stamp))
+	if (!current_is_kswapd())
+		return 0;
+
+	deadline = READ_ONCE(time_stamp);
+	if (time_is_after_jiffies(deadline))
 		return 0;
 
 	for (i = zs_size_classes - 1; i >= 0; i--) {
@@ -2543,13 +2560,17 @@ static unsigned long zs_shrinker_count(struct shrinker *shrinker,
 		if (class->index != i)
 			continue;
 
+		spin_lock(&class->lock);
 		pages_to_free += zs_can_compact(class);
+		spin_unlock(&class->lock);
 	}
 
-	if (pages_to_free > ZS_SHRINKER_THRESHOLD)
-		time_stamp = jiffies + (ZS_SHRINKER_INTERVAL * HZ);
-	else
-		pages_to_free = 0;
+	if (pages_to_free <= ZS_SHRINKER_THRESHOLD)
+		return 0;
+
+	if (cmpxchg(&time_stamp, deadline,
+		    jiffies + ZS_SHRINKER_INTERVAL * HZ) != deadline)
+		return 0;
 
 	return pages_to_free;
 }

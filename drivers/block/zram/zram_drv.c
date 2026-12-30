@@ -3034,14 +3034,12 @@ static void zram_reset_device(struct zram *zram)
 	struct zcomp *comp;
 	u64 disksize;
 
-	down_write(&zram->init_lock);
+	lockdep_assert_held(&zram->init_lock);
 
 	zram->limit_pages = 0;
 
-	if (!init_done(zram)) {
-		up_write(&zram->init_lock);
+	if (!init_done(zram))
 		return;
-	}
 
 	comp = zram->comp;
 	disksize = zram->disksize;
@@ -3050,11 +3048,10 @@ static void zram_reset_device(struct zram *zram)
 	set_capacity(zram->disk, 0);
 	part_stat_set_all(&zram->disk->part0, 0);
 
-	up_write(&zram->init_lock);
-	/* I/O operation under all of CPU are done so let's free */
 	zram_meta_free(zram, disksize);
 	memset(&zram->stats, 0, sizeof(zram->stats));
 	zcomp_destroy(comp);
+	zram->comp = NULL;
 	reset_bdev(zram);
 }
 
@@ -3143,13 +3140,15 @@ static ssize_t reset_store(struct device *dev,
 #endif
 	/* Make sure all the pending I/O are finished */
 	fsync_bdev(bdev);
+	down_write(&zram->init_lock);
 	zram_reset_device(zram);
 	revalidate_disk(zram->disk);
-	bdput(bdev);
+	up_write(&zram->init_lock);
 
 	mutex_lock(&bdev->bd_mutex);
 	zram->claim = false;
 	mutex_unlock(&bdev->bd_mutex);
+	bdput(bdev);
 
 	return len;
 }
@@ -3162,6 +3161,9 @@ static int zram_open(struct block_device *bdev, fmode_t mode)
 	WARN_ON(!mutex_is_locked(&bdev->bd_mutex));
 
 	zram = bdev->bd_disk->private_data;
+	if (!zram)
+		return -ENXIO;
+
 	/* zram was claimed to reset so open request fails */
 	if (zram->claim)
 		ret = -EBUSY;
@@ -3317,10 +3319,10 @@ static int zram_add(void)
 	zram->disk->queue->backing_dev_info.capabilities |=
 			(BDI_CAP_STABLE_WRITES | BDI_CAP_SYNCHRONOUS_IO);
 
+	strlcpy(zram->compressor, default_compressor, sizeof(zram->compressor));
+
 	disk_to_dev(zram->disk)->groups = zram_disk_attr_groups;
 	add_disk(zram->disk);
-
-	strlcpy(zram->compressor, default_compressor, sizeof(zram->compressor));
 
 	zram_debugfs_register(zram);
 	pr_info("Added device: %s\n", zram->disk->disk_name);
@@ -3360,13 +3362,22 @@ static int zram_remove(struct zram *zram)
 
 	/* Make sure all the pending I/O are finished */
 	fsync_bdev(bdev);
+
+	/* Drain disk sysfs callbacks and queued I/O before the final reset. */
+	del_gendisk(zram->disk);
+	blk_cleanup_queue(zram->disk->queue);
+	down_write(&zram->init_lock);
 	zram_reset_device(zram);
+	up_write(&zram->init_lock);
+
+	/* A pending opener can still hold a reference to the gendisk. */
+	mutex_lock(&bdev->bd_mutex);
+	zram->disk->private_data = NULL;
+	mutex_unlock(&bdev->bd_mutex);
 	bdput(bdev);
 
 	pr_info("Removed device: %s\n", zram->disk->disk_name);
 
-	del_gendisk(zram->disk);
-	blk_cleanup_queue(zram->disk->queue);
 	put_disk(zram->disk);
 	kfree(zram);
 	return 0;
