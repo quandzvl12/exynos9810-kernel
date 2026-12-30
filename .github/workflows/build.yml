@@ -129,6 +129,7 @@ jobs:
           grep -q 'static unsigned long elf_load(' fs/binfmt_elf.c
           grep -q 'per-segment bss pages are already mapped by elf_load' fs/binfmt_elf.c
           grep -q 'post-flush failure for %s' fs/exec.c
+          grep -Fq '(((srcsize) >> 8) + 65)' fs/erofs/decompressor.c
           grep -q 'displayport->ccic_cable_state = usb_typec_info.sub1' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c
           grep -q 'if (charger->pdata->ic_on_mode || charger->pdata->is_charging)' drivers/battery_v2/mfc_charger.c
           grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts
