@@ -853,6 +853,15 @@ config PAGE_BOOST_RECORDING
 	  As Android executes an app one by one, only allow 1 recording
 	  at a time.
 
+config PROCESS_RECLAIM
+	bool "Enable process reclaim"
+	depends on PROC_FS && MMU
+	default y
+	help
+	  Allow a process owner or privileged service to reclaim reclaimable
+	  file-backed and anonymous pages through /proc/PID/reclaim.
+	  The interface supports file, anon, all, and an address range.
+
 config VMPRESSURE_LEVEL_MED
 	int "Threshold to account memory pressure"
 	default 60
