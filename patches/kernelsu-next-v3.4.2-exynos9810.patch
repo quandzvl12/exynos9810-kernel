@@ -14,7 +14,7 @@ index 6deb054f..634421f5 100644
  			buffer = vzalloc(size);
  		else
 diff --git a/kernel/compat/kernel_compat.h b/kernel/compat/kernel_compat.h
-index f3506c27..00d018b6 100644
+index f3506c27..f7265d41 100644
 --- a/kernel/compat/kernel_compat.h
 +++ b/kernel/compat/kernel_compat.h
 @@ -3,6 +3,7 @@
@@ -25,16 +25,29 @@ index f3506c27..00d018b6 100644
  #include <linux/task_work.h>
  #include "ss/policydb.h"
  #include "linux/key.h"
-@@ -68,18 +69,23 @@ extern void *ksu_compat_kvrealloc(const void *p, size_t oldsize, size_t newsize,
+@@ -67,19 +68,34 @@ extern void *ksu_compat_kvrealloc(const void *p, size_t oldsize, size_t newsize,
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
  static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
  {
- 	void *buf = kmalloc(size, flags);
+-	void *buf = kmalloc(size, flags);
 -	if (!buf)
 -		buf = vmalloc(size);
+-	
++	gfp_t kflags = flags;
++	void *buf;
++
++	/*
++	 * Same as mainline kvmalloc() (v4.12+): for more than one page, try
++	 * kmalloc only once and quietly before falling back to vmalloc().
++	 */
++	if (size > PAGE_SIZE && (flags & __GFP_DIRECT_RECLAIM))
++		kflags |= __GFP_NOWARN | __GFP_NORETRY;
++
++	buf = kmalloc(size, kflags);
 +	/* vmalloc may sleep; never fall back from an atomic allocation. */
 +	if (!buf && (flags & __GFP_DIRECT_RECLAIM))
 +		buf = (flags & __GFP_ZERO) ? vzalloc(size) : vmalloc(size);
- 	
++
  	return buf;
  }
  
@@ -54,7 +67,7 @@ index f3506c27..00d018b6 100644
  }
  #define kvmalloc ksu_kvmalloc
  #define kvfree ksu_kvfree
-@@ -88,10 +94,9 @@ static inline void ksu_kvfree(const void *buf)
+@@ -88,10 +104,9 @@ static inline void ksu_kvfree(const void *buf)
  #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 18, 0)
  /*
   * kvcalloc() was added in v4.18; provide a zeroing fallback for
