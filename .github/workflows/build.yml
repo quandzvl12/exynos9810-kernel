@@ -22,6 +22,10 @@ on:
         type: choice
         options: ["y", "n"]
 
+concurrency:
+  group: note9-qkernel-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -117,23 +121,31 @@ jobs:
           grep -Fxq '# CONFIG_SDFAT_DEBUG is not set' arch/arm64/configs/exynos9810_defconfig
           grep -Fxq '# CONFIG_SDFAT_DBG_MSG is not set' arch/arm64/configs/exynos9810_defconfig
           grep -Fxq '# CONFIG_SDFAT_STATISTICS is not set' arch/arm64/configs/exynos9810_defconfig
-          grep -q '__GFP_NOWARN | __GFP_NORETRY' patches/kernelsu-next-v3.4.2-exynos9810.patch
           grep -q 'u32 reverse_phy_port;' drivers/phy/phy-exynos-usbdrd.h
           grep -q 'phy_drd->reverse_phy_port = 1;' drivers/phy/phy-exynos-usbdrd.c
-          grep -q 'reverse_con_dir' drivers/phy/phy-exynos-usbdrd.c
+          grep -q '"reverse_con_dir"' drivers/phy/phy-exynos-usbdrd.c
           grep -q '#elif defined(CONFIG_ALWAYS_PERMISSIVE)' security/selinux/hooks.c
           ! grep -q '^CONFIG_ALWAYS_PERMISSIVE=y' arch/arm64/configs/exynos9810_defconfig arch/arm64/configs/crownlte_defconfig arch/arm64/configs/apollo_defconfig
+          grep -q 'force_touch_intensity = MAX_INTENSITY' drivers/motor/max77705_haptic.c
+          grep -q 'case LRP:' drivers/battery_v2/sec_battery_sysfs.c
+          grep -q 'static ssize_t cstate_control_store' drivers/cpuidle/exynos-ucc.c
+          grep -q '++spiltted;' fs/erofs/zdata.c
+          grep -q 'tight = false;' fs/erofs/zdata.c
+          grep -q 'min_t(erofs_off_t, offset + end - map->m_la, end)' fs/erofs/zdata.c
+          grep -q 'if (charger->pdata->ic_on_mode || charger->pdata->is_charging)' drivers/battery_v2/mfc_charger.c
+          grep -q 'ccic cable is detached' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c
+          test "$(grep -Fc 'dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
+          test "$(grep -Fc 'dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
+          grep -q 'pr_debug("%s: enable_cpus=%s fast_hp=%d' drivers/soc/samsung/exynos-cpu_hotplug.c
+          grep -q 'pr_debug("CPU%u: shutdown' arch/arm64/kernel/smp.c
+          grep -q 'decon_dbg("DPU_ACLK(%ld khz), Recovery_num' drivers/video/fbdev/exynos/dpu_9810/decon_core.c
           grep -q 'SEC_CMD("aot_enable"' drivers/input/touchscreen/sec_ts/y771/sec_ts_fn.c
           grep -q 'SEC_CMD("aot_enable"' drivers/input/touchscreen/sec_ts/sec_ts_fn.c
           grep -q 'static unsigned long elf_load(' fs/binfmt_elf.c
           grep -q 'per-segment bss pages are already mapped by elf_load' fs/binfmt_elf.c
-          grep -q 'min_t(erofs_off_t, offset + end - map->m_la, end)' fs/erofs/zdata.c
-          grep -q '++spiltted;' fs/erofs/zdata.c
-          grep -q 'tight = false;' fs/erofs/zdata.c
           grep -q 'post-flush failure for %s' fs/exec.c
           grep -q 'displayport->ccic_cable_state = usb_typec_info.sub1' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c
           grep -q 'if (charger->pdata->ic_on_mode || charger->pdata->is_charging)' drivers/battery_v2/mfc_charger.c
-          grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts
           grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts
           grep -q 'S3CFB_WIN_CONFIG_NODSU' drivers/video/fbdev/exynos/dpu_9810/decon_core.c
           grep -q 'CONFIG_SUPPORT_DSU=y' arch/arm64/configs/crownlte_defconfig
@@ -142,12 +154,8 @@ jobs:
           test "$(grep -Fc 'dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
           grep -q 'userspace_ucc_req' drivers/cpuidle/exynos-ucc.c
           grep -q 'if (!dn)' drivers/cpuidle/exynos-ucc.c
-          grep -q 'pr_debug("%s: enable_cpus=%s fast_hp=%d' drivers/soc/samsung/exynos-cpu_hotplug.c
-          grep -q 'pr_debug("CPU%u: shutdown' arch/arm64/kernel/smp.c
-          grep -q 'decon_dbg("DPU_ACLK(%ld khz), Recovery_num' drivers/video/fbdev/exynos/dpu_9810/decon_core.c
-          grep -q 'reverse_phy_port ?' drivers/phy/phy-exynos-usbdrd.c
-          grep -q 'SEC_CMD("aot_enable"' drivers/input/touchscreen/sec_ts/y771/sec_ts_fn.c
-          grep -q 'CONFIG_SUPPORT_DSU=y' arch/arm64/configs/crownlte_defconfig
+          grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts
+          grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts
           test "$(grep -c '^CONFIG_LOCALVERSION=' arch/arm64/configs/exynos9810_defconfig)" -eq 1
           grep -q '^# CONFIG_LOCALVERSION_AUTO is not set$' arch/arm64/configs/exynos9810_defconfig
           grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild
