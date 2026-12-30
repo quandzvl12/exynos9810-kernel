@@ -388,6 +388,13 @@ BUILD_ZIMAGE()
 	echo "Make $CR_CONFIG"
 	$compile $CR_CONFIG
 
+	# Input Booster must stay disabled in the generated configuration.
+	if ! grep -Fxq '# CONFIG_SEC_INPUT_BOOSTER is not set' "$CR_DIR/.config"; then
+		echo "SEC_INPUT_BOOSTER must remain disabled in the generated .config"
+		grep 'CONFIG_SEC_INPUT_BOOSTER' "$CR_DIR/.config" || true
+		exit 1
+	fi
+
 	# Verify the effective release string after Kconfig/defconfig is applied.
 	# This prevents a duplicated -Q-Kernel suffix from being packed into boot.img.
 	if ! grep -Fxq "CONFIG_LOCALVERSION=\"-$CR_NAME\"" "$CR_DIR/.config"; then
