@@ -115,6 +115,12 @@ jobs:
           grep -q '__ATTR(big_max_online_cpu' drivers/soc/samsung/exynos-cpu_hotplug.c
           grep -q 'SEC_CMD("aot_enable"' drivers/input/touchscreen/sec_ts/y771/sec_ts_fn.c
           grep -q 'CONFIG_SUPPORT_DSU=y' arch/arm64/configs/crownlte_defconfig
+          test "$(grep -Fc 'dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
+          test "$(grep -Fc 'dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
+          grep -q 'userspace_ucc_req' drivers/cpuidle/exynos-ucc.c
+          grep -q 'if (!dn)' drivers/cpuidle/exynos-ucc.c
+          grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_eur_open_26.dts
+          grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts
           test "$(grep -c '^CONFIG_LOCALVERSION=' arch/arm64/configs/exynos9810_defconfig)" -eq 1
           grep -q '^# CONFIG_LOCALVERSION_AUTO is not set$' arch/arm64/configs/exynos9810_defconfig
           grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild

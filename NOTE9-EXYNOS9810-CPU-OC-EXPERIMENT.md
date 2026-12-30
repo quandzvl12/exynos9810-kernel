@@ -64,12 +64,12 @@ The Duhan DS-ACK V1.9 release notes document a 1.950 GHz Little-cluster OC and 1
 
 ## Validation status
 
-The edited source files have been read back and checked for the CAL/ECT ceiling clamp, policy-max clamp, requested ceilings, one `Q-Kernel` local-version source, preserved OCP and active-core caps, and accidental duplicate DTS terminators. The CI workflow has source-level preflight checks. The workflow has not yet been run.
+The edited source files have been read back and checked for the CAL/ECT ceiling clamp, policy-max clamp, requested ceilings, one `Q-Kernel` local-version source, preserved OCP and active-core caps, and accidental duplicate DTS terminators. The CI workflow has source-level preflight checks. A baseline build on commit `aea4ae99438bc220209126db1b07f9a1840d4c02` completed successfully, including Note9 ZIP and boot image packaging. The later Duhan V2.0 feature-port commits are undergoing their own CI build; they have not yet been validated by a successful build or device boot.
 
 **No full kernel build, DTB build, first boot or hardware stability test has been completed here.** Source-level edits cannot guarantee that a particular Exynos9810 sample will boot or remain stable at these frequency ceilings. Treat this branch as experimental until the build completes and it is tested on the actual device.
 - Ported Duhan Tulpar V2.0's Note9 sec_ts AOT/DT2W support to both sec_ts and y771 variants; AOT is advertised to the ROM but remains opt-in through the touchscreen command.
 - Added the Note9 Force Touch haptic compatibility guards and initialized MAX77705 force-touch intensity to MAX_INTENSITY.
 - Ported Duhan V2.0's wireless charger ADC guard, read-only battery LRP sysfs node, S Pen garage position DT property, and Note9 DisplayPort CC orientation handling.
 - Disabled SDFAT debug message/statistics options to match Duhan V2.0's lower-noise configuration.
-- DSU remains disabled in the active Exynos9810 defconfig; the legacy HWC NODSU compatibility ioctl was not enabled because DSU is not part of this build configuration.
+- The N960N config generator appends `crownlte_defconfig` after the base `exynos9810_defconfig`, and `crownlte_defconfig` sets `CONFIG_SUPPORT_DSU=y`. The DPU includes `S3CFB_WIN_CONFIG_NODSU` compatibility for legacy non-DSU HWC layouts; the effective generated `.config` and real HWC behavior still require build/device validation.
 - The large BPF 5.15.178, EROFS/LZ4, scheduler/EAS and vibrator-tree migrations are not wholesale-merged; they need separate compatibility review against this kernel's 4.9.337 base.
