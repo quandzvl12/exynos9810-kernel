@@ -110,6 +110,11 @@ jobs:
           grep -q 'domain->max_freq = min_t(unsigned int, requested_max_freq,' drivers/cpufreq/exynos-acme.c
           grep -q 'policy->max = min((unsigned int)max, domain->max_freq);' drivers/cpufreq/exynos-acme.c
           grep -q 'Use one authoritative kernel release suffix' apollo.sh
+          grep -q 'static ssize_t cstate_control_store' drivers/cpuidle/exynos-ucc.c
+          grep -q '__ATTR(big_min_online_cpu' drivers/soc/samsung/exynos-cpu_hotplug.c
+          grep -q '__ATTR(big_max_online_cpu' drivers/soc/samsung/exynos-cpu_hotplug.c
+          grep -q 'SEC_CMD("aot_enable"' drivers/input/touchscreen/sec_ts/y771/sec_ts_fn.c
+          grep -q 'CONFIG_SUPPORT_DSU=y' arch/arm64/configs/crownlte_defconfig
           test "$(grep -c '^CONFIG_LOCALVERSION=' arch/arm64/configs/exynos9810_defconfig)" -eq 1
           grep -q '^# CONFIG_LOCALVERSION_AUTO is not set$' arch/arm64/configs/exynos9810_defconfig
           grep -q 'ifdef KSU_VERSION_OVERRIDE' KernelSU-Next/kernel/Kbuild
