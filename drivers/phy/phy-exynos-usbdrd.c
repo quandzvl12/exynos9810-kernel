@@ -1129,7 +1129,9 @@ static void exynos_usbdrd_pipe3_init(struct exynos_usbdrd_phy *phy_drd)
 	int value, ret;
 
 	if (gpio_is_valid(phy_drd->phy_port)) {
-		value = !gpio_get_value(phy_drd->phy_port);
+		value = phy_drd->reverse_phy_port ?
+				!gpio_get_value(phy_drd->phy_port) :
+				gpio_get_value(phy_drd->phy_port);
 		phy_drd->usbphy_info.used_phy_port = phy_drd->usbphy_sub_info.used_phy_port = value;
 		dev_info(phy_drd->dev, "%s: phy port[%d]\n", __func__,
 						phy_drd->usbphy_info.used_phy_port);
@@ -1146,12 +1148,15 @@ static void exynos_usbdrd_pipe3_init(struct exynos_usbdrd_phy *phy_drd)
 			else
 				gpio_direction_input(phy_drd->phy_port);
 
-			value = !gpio_get_value(phy_drd->phy_port);
+			value = phy_drd->reverse_phy_port ?
+				!gpio_get_value(phy_drd->phy_port) :
+				gpio_get_value(phy_drd->phy_port);
 			phy_drd->usbphy_info.used_phy_port = phy_drd->usbphy_sub_info.used_phy_port = value;
 			dev_info(phy_drd->dev, "%s: phy port1[%d]\n", __func__,
 							phy_drd->usbphy_info.used_phy_port);
 		} else {
 			dev_err(phy_drd->dev, "non-DT: PHY CON Selection\n");
+			return;
 		}
 	}
 
@@ -1790,6 +1795,16 @@ static int exynos_usbdrd_phy_probe(struct platform_device *pdev)
 	}
 	else
 		dev_err(dev, "non-DT: PHY CON Selection\n");
+
+	ret = of_property_read_u32(dev->of_node, "reverse_con_dir", &phy_drd->reverse_phy_port);
+	if (ret < 0) {
+#ifdef CONFIG_MACH_EXYNOS9810_R7
+		phy_drd->reverse_phy_port = 0;
+#else
+		/* S9/S9+/Note9 DTS do not provide reverse_con_dir, but need it. */
+		phy_drd->reverse_phy_port = 1;
+#endif
+	}
 
 	ret = exynos_usbdrd_get_phyinfo(phy_drd);
 	if (ret)
