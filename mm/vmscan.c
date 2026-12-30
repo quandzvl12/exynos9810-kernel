@@ -111,7 +111,7 @@ struct scan_control {
 	/* Number of pages freed so far during a call to shrink_zones() */
 	unsigned long nr_reclaimed;
 
-/* Restrict reclaim to mappings in this VMA when requested. */
+	/* Restrict reclaim to mappings in this VMA when requested. */
 	struct vm_area_struct *target_vma;
 };
 
