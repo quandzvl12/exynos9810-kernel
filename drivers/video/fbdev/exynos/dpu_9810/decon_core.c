@@ -1703,7 +1703,7 @@ static void decon_set_afbc_recovery_time(struct decon_device *decon)
 	}
 
 	if (decon->prev_aclk_khz != aclk_khz) {
-		decon_info("DPU_ACLK(%ld khz), Recovery_num(%ld)\n",
+		decon_dbg("DPU_ACLK(%ld khz), Recovery_num(%ld)\n",
 				aclk_khz, recovery_num);
 	}
 
