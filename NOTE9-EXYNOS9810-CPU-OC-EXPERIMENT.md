@@ -70,6 +70,7 @@ The edited source files have been read back and checked for the CAL/ECT ceiling 
 - Ported Duhan Tulpar V2.0's Note9 sec_ts AOT/DT2W support to both sec_ts and y771 variants; AOT is advertised to the ROM but remains opt-in through the touchscreen command.
 - Added the Note9 Force Touch haptic compatibility guards and initialized MAX77705 force-touch intensity to MAX_INTENSITY.
 - Ported Duhan V2.0's wireless charger ADC guard, read-only battery LRP sysfs node, S Pen garage position DT property, and Note9 DisplayPort CC orientation handling.
+- Backported Duhan's Linux 4.9 ELF loader fix for zero-filesz PT_LOAD segments and per-segment BSS mapping, plus post-flush exec failure logging under `CONFIG_SEC_DEBUG`.
 - Disabled SDFAT debug message/statistics options to match Duhan V2.0's lower-noise configuration.
 - The N960N config generator appends `crownlte_defconfig` after the base `exynos9810_defconfig`, and `crownlte_defconfig` sets `CONFIG_SUPPORT_DSU=y`. The DPU includes `S3CFB_WIN_CONFIG_NODSU` compatibility for legacy non-DSU HWC layouts; the effective generated `.config` and real HWC behavior still require build/device validation.
 - The large BPF 5.15.178, EROFS/LZ4, scheduler/EAS and vibrator-tree migrations are not wholesale-merged; they need separate compatibility review against this kernel's 4.9.337 base.
