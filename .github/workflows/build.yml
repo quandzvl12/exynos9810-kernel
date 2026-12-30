@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - note9-oc-2886-2002-experimental
+      - note9-2886-tulpar-v2-port
   workflow_dispatch:
     inputs:
       device:
@@ -186,6 +187,15 @@ jobs:
               exit 1
             fi
           done
+
+          grep -A2 'input_booster {' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts | grep -Fq 'status = "okay";'
+          grep -Fq 'obj-$(CONFIG_SEC_INPUT_BOOSTER)' drivers/input/Makefile
+          grep -Fq 'input_booster.o input_booster_lsi.o' drivers/input/Makefile
+          ! grep -Fq 'obj-$(CONFIG_ARCH_EXYNOS)' drivers/input/Makefile
+          grep -Fq 'pr_booster(" ib_set_booster' drivers/input/input_booster_lsi.c
+          grep -Fq 'pr_booster("ib_release_booster' drivers/input/input_booster_lsi.c
+          ! grep -Fq 'pr_info(" ib_set_booster' drivers/input/input_booster_lsi.c
+          ! grep -Fq 'pr_info("ib_release_booster' drivers/input/input_booster_lsi.c
 
           echo "CPU OC ceilings and OCP/multi-core protections verified."
 
