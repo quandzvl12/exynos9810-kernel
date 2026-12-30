@@ -123,6 +123,7 @@ jobs:
           grep -q 'wacom,spen_garage_pos = "0";' arch/arm64/boot/dts/exynos/exynos9810-crownlte_kor_26.dts
           grep -q 'S3CFB_WIN_CONFIG_NODSU' drivers/video/fbdev/exynos/dpu_9810/decon_core.c
           grep -q 'CONFIG_SUPPORT_DSU=y' arch/arm64/configs/crownlte_defconfig
+          grep -Fxq '# CONFIG_EXYNOS_SNAPSHOT_LOGGING_SMC_CALL is not set' arch/arm64/configs/apollo_defconfig
           test "$(grep -Fc 'dp_sw_sel = !gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
           test "$(grep -Fc 'dp_sw_sel = gpio_get_value(displayport->gpio_usb_dir);' drivers/video/fbdev/exynos/dpu_9810/displayport_drv.c)" -eq 2
           grep -q 'userspace_ucc_req' drivers/cpuidle/exynos-ucc.c
