@@ -52,3 +52,5 @@ CONFIG_IKHEADERS=y
 #
 CONFIG_INCREMENTAL_FS=y
 # CONFIG_EXYNOS_SNAPSHOT_LOGGING_SMC_CALL is not set
+# Enable TC BPF action support (base defconfig already enables NET_CLS_ACT)
+CONFIG_NET_ACT_BPF=y
