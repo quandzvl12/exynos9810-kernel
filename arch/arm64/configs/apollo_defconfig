@@ -39,6 +39,11 @@ CONFIG_WIREGUARD=y
 CONFIG_PELT_HALFLIFE_16=y
 # CONFIG_PELT_HALFLIFE_8 is not set
 
+# Reduce SD FAT debug/statistics overhead (Duhan V2.0)
+# CONFIG_SDFAT_DEBUG is not set
+# CONFIG_SDFAT_DBG_MSG is not set
+# CONFIG_SDFAT_STATISTICS is not set
+
 #
 # IKHEADERS
 #
