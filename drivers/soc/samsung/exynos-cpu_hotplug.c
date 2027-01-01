@@ -28,18 +28,18 @@ static int cpu_hotplug_in(const struct cpumask *mask)
 		ret = cpu_up(cpu);
 		if (ret) {
 			/*
-			 * -EIO means core fail to come online by itself
-			 * it is critical error
+			 * ARM64 returns -EIO when a started CPU does not report
+			 * online before the bring-up timeout. The CPU hotplug
+			 * core rolls the failed bring-up back and sends
+			 * CPU_UP_CANCELED; do not turn that request failure into
+			 * a kernel panic and forced reboot.
 			 */
 			if (ret == -EIO)
-				panic("I/O error(-EIO) occurs while CPU%d comes online\n", cpu);
-
-			/*
-			 * If it fails to enable cpu,
-			 * it cancels cpu hotplug request and retries later.
-			 */
-			pr_err("%s: Failed to hotplug in CPU%d with error %d\n",
-								__func__, cpu, ret);
+				pr_crit("%s: CPU%d failed to come online; aborting hotplug request\n",
+					__func__, cpu);
+			else
+				pr_err("%s: Failed to hotplug in CPU%d with error %d\n",
+				       __func__, cpu, ret);
 			break;
 		}
 	}
@@ -301,10 +301,14 @@ static int do_cpu_hotplug(bool fast_hp)
 		ret = do_cpu_down(disable_cpus, fast_hp);
 
 out:
-	/* If it fails to complete cpu hotplug request, retries after 100ms */
-	if (ret)
+	/*
+	 * Retry transient policy/contention errors after 100ms. A timed-out
+	 * architectural CPU bring-up (-EIO) is not retried automatically:
+	 * leave the failed CPU offline until a later explicit hotplug request.
+	 */
+	if (ret && ret != -EIO)
 		queue_delayed_work(cpu_hotplug.workqueue, &cpu_hotplug.delayed_work,
-							msecs_to_jiffies(100));
+				   msecs_to_jiffies(100));
 
 	blocking_notifier_call_chain(&exynos_cpuhotplug_notifier_list,
 			UPDATE_ONLINE_CPU, NULL);
