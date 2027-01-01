@@ -35,7 +35,7 @@
 #define GPEX_OC_VOLT_MIN_UV	450000U
 #define GPEX_OC_VOLT_MAX_UV	950000U
 
-static const unsigned int gpex_oc_whitelist[] = { 682500U, 650000U, 611000U };
+static const unsigned int gpex_oc_whitelist[] = { 650000U, 611000U };
 
 struct _clock_backend_info {
 	int boot_clock;
@@ -91,19 +91,6 @@ static void gpexbe_clock_oc_init(void)
 	if (cal_dfs_get_rate_asv_table(cal_id, rate_volt) < level_num)
 		return;
 
-	/* Require the active FVMAP carrier and exact PLL solutions before OC. */
-	{
-		unsigned int carrier_voltage = 0;
-
-		if (cal_dfs_get_opp_voltage(cal_id, GPEX_OC_CARRIER_FREQ,
-					    &carrier_voltage) ||
-		    !carrier_voltage ||
-		    carrier_voltage != rate_volt[0].volt ||
-		    cal_g3d_is_pll_rate_supported(611000) ||
-		    cal_g3d_is_pll_rate_supported(650000))
-			return;
-	}
-
 	for (i = 0; i < level_num && found < 3; i++) {
 		unsigned int f = (unsigned int)rate_volt[i].rate;
 		unsigned int v = rate_volt[i].volt;
@@ -120,6 +107,18 @@ static void gpexbe_clock_oc_init(void)
 	if (found < 3 || top_f[0] != GPEX_OC_CARRIER_FREQ ||
 	    top_v[0] < GPEX_OC_VOLT_MIN_UV || top_v[0] > GPEX_OC_VOLT_MAX_UV)
 		return;
+
+	/* FVMAP mirror must match the carrier voltage from the CAL table. */
+	{
+		unsigned int carrier_voltage = 0;
+
+		if (cal_dfs_get_opp_voltage(cal_id, GPEX_OC_CARRIER_FREQ,
+					    &carrier_voltage) ||
+		    !carrier_voltage || carrier_voltage != top_v[0] ||
+		    cal_g3d_is_pll_rate_supported(611000) ||
+		    cal_g3d_is_pll_rate_supported(650000))
+			return;
+	}
 
 	df = top_f[0] - top_f[2];
 	dv = (top_v[0] > top_v[2]) ? (top_v[0] - top_v[2]) : 0;
@@ -330,12 +329,25 @@ int gpexbe_clock_set_rate(int clk)
 		ret = gpexbe_clock_apply_oc_rate(clk, oc_idx);
 	} else if (oc_state.active_rate != 0) {
 		ret = cal_g3d_set_pll_rate(oc_state.carrier_freq);
-		if (ret)
+		if (ret) {
 			pr_warn_ratelimited("GPU OC exit PLL restore failed: %d\n", ret);
-		gpexbe_clock_patch_carrier(oc_state.saved_carrier_volt);
+			goto out;
+		}
+
+		/* The PLL is back on the carrier; restore its stock voltage next. */
 		oc_state.active_rate = 0;
+		ret = gpexbe_clock_patch_carrier(oc_state.saved_carrier_volt);
+		if (ret)
+			goto out;
 		ret = cal_dfs_set_rate(cal_id, clk);
 	} else {
+		/* Retry a failed voltage restoration before any later stock OPP. */
+		if (oc_state.enabled &&
+		    oc_state.active_carrier_volt != oc_state.saved_carrier_volt) {
+			ret = gpexbe_clock_patch_carrier(oc_state.saved_carrier_volt);
+			if (ret)
+				goto out;
+		}
 		ret = cal_dfs_set_rate(cal_id, clk);
 	}
 
@@ -346,6 +358,13 @@ int gpexbe_clock_set_rate(int clk)
 	if (ret)
 		gpex_debug_incr_error_cnt(HIST_CLOCK);
 
+	return ret;
+
+out:
+	gpex_debug_record_time(HIST_CLOCK);
+	gpex_debug_record_code(HIST_CLOCK, ret);
+	gpex_debug_record_new_data(HIST_CLOCK, clk);
+	gpex_debug_incr_error_cnt(HIST_CLOCK);
 	return ret;
 }
 
