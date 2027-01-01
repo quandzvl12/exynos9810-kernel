@@ -270,10 +270,11 @@ static int set_clock_using_calapi(int clk)
 
 	gpexbe_debug_dbg_snapshot_freq_out(clk_info.cur_clock, clk);
 
+	/* Read back even on error: PLL rollback may leave us at the carrier. */
+	clk_info.cur_clock = gpexbe_clock_get_rate();
 	if (ret)
 		goto err;
 
-	clk_info.cur_clock = gpexbe_clock_get_rate();
 	if (clk_info.cur_clock != clk) {
 		ret = -EIO;
 		GPU_LOG(MALI_EXYNOS_ERROR,
