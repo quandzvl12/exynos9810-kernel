@@ -21,6 +21,8 @@
 #ifndef _GPEXBE_CLOCK_H_
 #define _GPEXBE_CLOCK_H_
 
+#include <linux/types.h>
+
 struct freq_volt {
 	int freq;
 	int volt;

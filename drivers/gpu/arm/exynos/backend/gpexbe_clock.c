@@ -370,9 +370,12 @@ out:
 
 int gpexbe_clock_exit_oc_locked(void)
 {
-	if (!oc_state.enabled || !oc_state.active_rate)
+	if (!oc_state.enabled ||
+	    (!oc_state.active_rate &&
+	     oc_state.active_carrier_volt == oc_state.saved_carrier_volt))
 		return 0;
 
+	/* Also retry a carrier-voltage restore left pending by an earlier error. */
 	return gpexbe_clock_set_rate((int)oc_state.carrier_freq);
 }
 
