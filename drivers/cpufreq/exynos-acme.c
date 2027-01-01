@@ -593,12 +593,33 @@ static struct notifier_block exynos_cpufreq_pm = {
 	.notifier_call = exynos_cpufreq_pm_notifier,
 };
 
+static void exynos_cpufreq_get_freq_limits(struct cpufreq_policy *policy,
+					   unsigned int *min_freq,
+					   unsigned int *max_freq)
+{
+	struct exynos_cpufreq_domain *domain = find_domain(policy->cpu);
+	unsigned int ceiling;
+	int qos_min;
+
+	if (!domain)
+		return;
+
+	qos_min = pm_qos_request(domain->pm_qos_min_class);
+	if (qos_min >= 0)
+		*min_freq = max(*min_freq, (unsigned int)qos_min);
+
+	ceiling = exynos_cpufreq_target_ceiling(domain, policy);
+	if (ceiling)
+		*max_freq = min(*max_freq, ceiling);
+}
+
 static struct cpufreq_driver exynos_driver = {
 	.name		= "exynos_cpufreq",
 	.flags		= CPUFREQ_STICKY | CPUFREQ_HAVE_GOVERNOR_PER_POLICY,
 	.init		= exynos_cpufreq_driver_init,
 	.verify		= exynos_cpufreq_verify,
 	.target		= exynos_cpufreq_target,
+	.get_freq_limits = exynos_cpufreq_get_freq_limits,
 	.get		= exynos_cpufreq_get,
 	.suspend	= exynos_cpufreq_suspend,
 	.resume		= exynos_cpufreq_resume,
@@ -712,10 +733,13 @@ static int exynos_cpufreq_policy_callback(struct notifier_block *nb,
 
 	switch (event) {
 		case CPUFREQ_NOTIFY:
+			/* Serialize ceiling changes against in-flight ACME transitions. */
+			mutex_lock(&domain->lock);
 			WRITE_ONCE(domain->transition_max_freq,
 				   policy->max ?
 				   min(policy->max, domain->max_freq) :
 				   domain->max_freq);
+			mutex_unlock(&domain->lock);
 			break;
 	}
 
@@ -1567,7 +1591,6 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 
 	domain->base_min_freq = domain->min_freq;
 	domain->base_max_freq = domain->max_freq;
-	domain->transition_max_freq = domain->max_freq;
 	domain->capacity_ref_freq = 0;
 	if (domain->id == 0) {
 		unsigned int capacity_ref;
@@ -1591,6 +1614,11 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 	if (ret)
 		return ret;
 
+	/*
+	 * init_table() may admit FVMAP-backed extra OPPs and raise max_freq.
+	 * Seed the transition ceiling only after the final OPP table is ready.
+	 */
+	domain->transition_max_freq = domain->max_freq;
 	domain->old = get_freq(domain);
 
 	/* Initialize PM QoS */
