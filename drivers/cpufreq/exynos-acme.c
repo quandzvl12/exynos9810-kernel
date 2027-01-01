@@ -147,6 +147,43 @@ static unsigned int index_to_freq(struct cpufreq_frequency_table *table,
 	return table[index].frequency;
 }
 
+static unsigned int exynos_cpufreq_opp_floor(
+		const struct exynos_cpufreq_domain *domain, unsigned int ceiling)
+{
+	unsigned int floor = 0;
+	unsigned int i;
+
+	for (i = 0; i < domain->table_size; i++) {
+		unsigned int freq = domain->freq_table[i].frequency;
+
+		if (freq == CPUFREQ_ENTRY_INVALID || freq == CPUFREQ_TABLE_END)
+			continue;
+		if (freq <= ceiling && freq > floor)
+			floor = freq;
+	}
+
+	return floor;
+}
+
+static unsigned int exynos_cpufreq_target_ceiling(
+		const struct exynos_cpufreq_domain *domain,
+		const struct cpufreq_policy *policy)
+{
+	unsigned int ceiling = READ_ONCE(policy->max);
+	unsigned int transition_max = READ_ONCE(domain->transition_max_freq);
+	int qos_max = pm_qos_request(domain->pm_qos_max_class);
+
+	if (!ceiling)
+		ceiling = domain->max_freq;
+	ceiling = min(ceiling, domain->max_freq);
+	if (transition_max)
+		ceiling = min(ceiling, transition_max);
+	if (qos_max >= 0)
+		ceiling = min(ceiling, (unsigned int)qos_max);
+
+	return exynos_cpufreq_opp_floor(domain, ceiling);
+}
+
 /*********************************************************************
  *                         FREQUENCY SCALING                         *
  *********************************************************************/
@@ -258,9 +295,33 @@ static int scale(struct exynos_cpufreq_domain *domain,
 	return ret;
 }
 
+static int exynos_cpufreq_target(struct cpufreq_policy *policy,
+								 unsigned int target_freq,
+								 unsigned int relation);
+
+static bool exynos_cpufreq_check_hardware_max(unsigned int cpu,
+											 unsigned int max_freq)
+{
+	struct exynos_cpufreq_domain *domain = find_domain(cpu);
+	unsigned int actual_freq;
+	bool allow;
+
+	if (!domain)
+		return false;
+
+	mutex_lock(&domain->lock);
+	actual_freq = (unsigned int)cal_dfs_get_rate(domain->cal_id);
+	allow = actual_freq && actual_freq <= max_freq &&
+		domain->old <= max_freq;
+	mutex_unlock(&domain->lock);
+
+	return allow;
+}
+
 static int update_freq(struct exynos_cpufreq_domain *domain,
 					   unsigned int freq,
-					   unsigned int relation)
+					   unsigned int relation,
+					   bool enforce_max)
 {
 	struct cpufreq_policy *policy;
 	int ret;
@@ -276,12 +337,15 @@ static int update_freq(struct exynos_cpufreq_domain *domain,
 	if (!policy)
 		return -EINVAL;
 
-	if (static_governor(policy)) {
-		cpufreq_cpu_put(policy);
-		return 0;
+	if (enforce_max) {
+		ret = exynos_cpufreq_target(policy, freq, relation);
+		if (!ret && !exynos_cpufreq_check_hardware_max(policy->cpu, freq))
+			ret = -EBUSY;
+	} else if (static_governor(policy)) {
+		ret = 0;
+	} else {
+		ret = __cpufreq_driver_target(policy, freq, relation);
 	}
-
-	ret = __cpufreq_driver_target(policy, freq, relation);
 	cpufreq_cpu_put(policy);
 
 	return ret;
@@ -355,6 +419,17 @@ static int __exynos_cpufreq_target(struct cpufreq_policy *policy,
 	}
 
 	/*
+	 * Snapshot the effective policy/QoS ceiling. This prevents a stale
+	 * governor or DVFS Manager request from crossing a hotplug-updated cap.
+	 */
+	target_freq = min(target_freq,
+			  exynos_cpufreq_target_ceiling(domain, policy));
+	if (!target_freq) {
+		ret = -ERANGE;
+		goto out;
+	}
+
+	/*
 	 * Update target_freq.
 	 * Updated target_freq is in between minimum and maximum PM QoS/policy,
 	 * priority of policy is higher.
@@ -393,7 +468,7 @@ static int exynos_cpufreq_target(struct cpufreq_policy *policy,
 	struct exynos_cpufreq_domain *domain = find_domain(policy->cpu);
 	unsigned long freq;
 	unsigned int policy_min, policy_max;
-	unsigned int pm_qos_min, pm_qos_max;
+	int pm_qos_min, pm_qos_max;
 
 	if (!domain)
 		return -EINVAL;
@@ -403,15 +478,28 @@ static int exynos_cpufreq_target(struct cpufreq_policy *policy,
 	if (list_empty(&domain->dm_list))
 		return __exynos_cpufreq_target(policy, target_freq, relation);
 
-	policy_min = policy->min;
-	policy_max = policy->max;
+	policy_min = READ_ONCE(policy->min);
+	policy_max = min(READ_ONCE(policy->max),
+			 READ_ONCE(domain->transition_max_freq));
+	if (!policy_max)
+		policy_max = domain->max_freq;
 
 	pm_qos_min = pm_qos_request(domain->pm_qos_min_class);
 	pm_qos_max = pm_qos_request(domain->pm_qos_max_class);
+	if (pm_qos_min >= 0)
+		policy_min = max(policy_min, (unsigned int)pm_qos_min);
+	if (pm_qos_max >= 0)
+		policy_max = min(policy_max, (unsigned int)pm_qos_max);
 
-	freq = (unsigned long)target_freq;
-	return policy_update_with_DM_CALL(domain->dm_type, max(policy_min, pm_qos_min),
-									  min(policy_max, pm_qos_max), &freq);
+	policy_max = exynos_cpufreq_opp_floor(domain, policy_max);
+	if (!policy_max)
+		return -ERANGE;
+
+	/* Keep an internally consistent interval if votes briefly conflict. */
+	policy_min = min(policy_min, policy_max);
+	freq = min((unsigned long)target_freq, (unsigned long)policy_max);
+	return policy_update_with_DM_CALL(domain->dm_type, policy_min,
+									  policy_max, &freq);
 }
 
 static unsigned int exynos_cpufreq_get(unsigned int cpu)
@@ -441,7 +529,7 @@ static int __exynos_cpufreq_suspend(struct exynos_cpufreq_domain *domain)
 	pm_qos_update_request(&domain->max_qos_req, freq);
 
 	/* To guarantee applying frequency, update_freq() is called explicitly */
-	update_freq(domain, freq, CPUFREQ_RELATION_H);
+	update_freq(domain, freq, CPUFREQ_RELATION_H, false);
 
 	/*
 	 * Although cpufreq governor is stopped in cpufreq_suspend(),
@@ -560,23 +648,21 @@ static int dm_scaler(enum exynos_dm_type dm_type, unsigned int target_freq,
 static int need_update_freq(struct exynos_cpufreq_domain *domain,
 							int pm_qos_class, unsigned int freq)
 {
-	unsigned int cur = get_freq(domain);
+	unsigned int cur;
 
-	if (cur == freq)
-		return 0;
-
-	if (pm_qos_class == domain->pm_qos_min_class) {
-		if (cur > freq)
-			return 0;
-	} else if (domain->pm_qos_max_class == pm_qos_class) {
-		if (cur < freq)
-			return 0;
-	} else {
-		/* invalid PM QoS class */
-		return -EINVAL;
+	if (pm_qos_class == domain->pm_qos_max_class) {
+		mutex_lock(&domain->lock);
+		cur = get_freq(domain);
+		mutex_unlock(&domain->lock);
+		return cur > freq;
 	}
 
-	return 1;
+	if (pm_qos_class == domain->pm_qos_min_class) {
+		cur = get_freq(domain);
+		return cur < freq;
+	}
+
+	return -EINVAL;
 }
 
 static int exynos_cpufreq_pm_qos_callback(struct notifier_block *nb,
@@ -605,7 +691,8 @@ static int exynos_cpufreq_pm_qos_callback(struct notifier_block *nb,
 	 */
 	if (update_freq(domain, val,
 			pm_qos_class == domain->pm_qos_min_class ?
-			CPUFREQ_RELATION_L : CPUFREQ_RELATION_H))
+			CPUFREQ_RELATION_L : CPUFREQ_RELATION_H,
+			pm_qos_class == domain->pm_qos_max_class))
 		return NOTIFY_BAD;
 
 	return NOTIFY_OK;
@@ -625,6 +712,10 @@ static int exynos_cpufreq_policy_callback(struct notifier_block *nb,
 
 	switch (event) {
 		case CPUFREQ_NOTIFY:
+			WRITE_ONCE(domain->transition_max_freq,
+				   policy->max ?
+				   min(policy->max, domain->max_freq) :
+				   domain->max_freq);
 			break;
 	}
 
@@ -1476,6 +1567,7 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 
 	domain->base_min_freq = domain->min_freq;
 	domain->base_max_freq = domain->max_freq;
+	domain->transition_max_freq = domain->max_freq;
 	domain->capacity_ref_freq = 0;
 	if (domain->id == 0) {
 		unsigned int capacity_ref;

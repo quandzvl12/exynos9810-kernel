@@ -175,18 +175,17 @@ int exynos_hpgov_validate_hpin(unsigned int cpu)
 /**********************************************************************************/
 static unsigned long get_hpgov_maxfreq(void)
 {
-	unsigned long max_freq;
+	unsigned int online_big;
+	unsigned int mode;
 
 	if (!exynos_hpgov.enabled || exynos_hpgov.suspend)
-		max_freq = exynos_hpgov.maxfreq_table[QUAD];
-	else if (cpumask_weight(&exynos_hpgov.big_cpu_mask) == SINGLE)
-		max_freq = exynos_hpgov.maxfreq_table[SINGLE];
-	else if (cpumask_weight(&exynos_hpgov.big_cpu_mask) == DUAL)
-		max_freq = exynos_hpgov.maxfreq_table[DUAL];
-	else
-		max_freq = exynos_hpgov.maxfreq_table[QUAD];
+		mode = QUAD;
+	else {
+		online_big = cpumask_weight(&exynos_hpgov.big_cpu_mask);
+		mode = clamp_t(unsigned int, online_big, SINGLE, QUAD);
+	}
 
-	return max_freq;
+	return exynos_hpgov.maxfreq_table[mode];
 }
 
 static void exynos_hpgov_set_boostable(void)
