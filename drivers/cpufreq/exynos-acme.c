@@ -259,7 +259,8 @@ static int scale(struct exynos_cpufreq_domain *domain,
 }
 
 static int update_freq(struct exynos_cpufreq_domain *domain,
-					   unsigned int freq)
+					   unsigned int freq,
+					   unsigned int relation)
 {
 	struct cpufreq_policy *policy;
 	int ret;
@@ -280,7 +281,7 @@ static int update_freq(struct exynos_cpufreq_domain *domain,
 		return 0;
 	}
 
-	ret = __cpufreq_driver_target(policy, freq, CPUFREQ_RELATION_H);
+	ret = __cpufreq_driver_target(policy, freq, relation);
 	cpufreq_cpu_put(policy);
 
 	return ret;
@@ -440,7 +441,7 @@ static int __exynos_cpufreq_suspend(struct exynos_cpufreq_domain *domain)
 	pm_qos_update_request(&domain->max_qos_req, freq);
 
 	/* To guarantee applying frequency, update_freq() is called explicitly */
-	update_freq(domain, freq);
+	update_freq(domain, freq, CPUFREQ_RELATION_H);
 
 	/*
 	 * Although cpufreq governor is stopped in cpufreq_suspend(),
@@ -597,7 +598,14 @@ static int exynos_cpufreq_pm_qos_callback(struct notifier_block *nb,
 	if (!ret)
 		return NOTIFY_OK;
 
-	if (update_freq(domain, val))
+	/*
+	 * A minimum QoS request must round up to the first supported OPP
+	 * at or above the requested floor. A maximum request must round
+	 * down so it never crosses the requested ceiling.
+	 */
+	if (update_freq(domain, val,
+			pm_qos_class == domain->pm_qos_min_class ?
+			CPUFREQ_RELATION_L : CPUFREQ_RELATION_H))
 		return NOTIFY_BAD;
 
 	return NOTIFY_OK;
