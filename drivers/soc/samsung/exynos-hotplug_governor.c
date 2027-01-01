@@ -188,6 +188,29 @@ static unsigned long get_hpgov_maxfreq(void)
 	return exynos_hpgov.maxfreq_table[mode];
 }
 
+/*
+ * Re-evaluate the BIG policy whenever the governor changes state. The
+ * initial policy is intentionally capped to the QUAD ceiling while HPGOV
+ * is disabled; without this update, enabling HPGOV leaves that stale cap
+ * in place until the next CPU hotplug event.
+ */
+static void exynos_hpgov_update_cpufreq_policy(void)
+{
+	struct cpumask online_big;
+	unsigned int cpu;
+	int ret;
+
+	cpumask_and(&online_big, &exynos_hpgov.big_cpu_mask, cpu_online_mask);
+	cpu = cpumask_first(&online_big);
+	if (cpu >= nr_cpu_ids)
+		return;
+
+	ret = cpufreq_update_policy(cpu);
+	if (ret)
+		pr_warn_ratelimited("HP_GOV: failed to refresh BIG cpufreq policy on CPU%u: %d\n",
+				    cpu, ret);
+}
+
 static void exynos_hpgov_set_boostable(void)
 {
 	unsigned long quad_freq = exynos_hpgov.maxfreq_table[QUAD];
@@ -418,6 +441,7 @@ static void __exynos_hpgov_set_disable(void)
 		kthread_stop(exynos_hpgov.task);
 
 	pm_qos_update_request(&hpgov_min_pm_qos, PM_QOS_CPU_ONLINE_MAX_DEFAULT_VALUE);
+	exynos_hpgov_update_cpufreq_policy();
 
 	pr_info("HP_GOV: Stop hotplug governor\n");
 }
@@ -436,12 +460,16 @@ static void __exynos_hpgov_set_enable(void)
 		spin_lock(&hpgov_lock);
 		exynos_hpgov.enabled--;
 		spin_unlock(&hpgov_lock);
+		exynos_hpgov_update_cpufreq_policy();
 		pr_err("HP_GOV: Failed to start hotplug governor\n");
 		return;
 	}
 
 	set_user_nice(exynos_hpgov.task, MIN_NICE);
 	set_cpus_allowed_ptr(exynos_hpgov.task, cpu_coregroup_mask(0));
+
+	/* Apply the per-online-core ceiling before the hotplug task starts. */
+	exynos_hpgov_update_cpufreq_policy();
 
 	if (exynos_hpgov.task)
 		wake_up_process(exynos_hpgov.task);
@@ -1222,10 +1250,10 @@ static int __init exynos_hpgov_init(void)
 	cpumask_clear(&exynos_hpgov.big_cpu_mask);
 	cpumask_xor(&exynos_hpgov.big_cpu_mask,
 			cpu_possible_mask, cpu_coregroup_mask(0));
-	cpufreq_update_policy(cpumask_first(&exynos_hpgov.big_cpu_mask));
-
 	cpumask_and(&exynos_hpgov.big_cpu_mask,
 			&exynos_hpgov.big_cpu_mask, cpu_online_mask);
+	if (!cpumask_empty(&exynos_hpgov.big_cpu_mask))
+		cpufreq_update_policy(cpumask_first(&exynos_hpgov.big_cpu_mask));
 
 	/* register pm notifier */
 	register_pm_notifier(&exynos_hp_gov_suspend_nb);
