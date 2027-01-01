@@ -1550,7 +1550,7 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 	unsigned int val;
 	unsigned int supported_max_freq;
 	unsigned long requested_max_freq;
-	int ret;
+	int ret, dm_ret;
 
 	mutex_init(&domain->lock);
 
@@ -1627,10 +1627,13 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 		return ret;
 
 	/*
-	 * Initialize CPUFreq DVFS Manager
-	 * DVFS Manager is the optional function, it does not check return value
+	 * Initialize CPUFreq DVFS Manager. It is optional for ACME boot;
+	 * EMS records readiness but never makes a failed DM table fatal.
 	 */
-	init_dm(domain, dn);
+	dm_ret = init_dm(domain, dn);
+#ifdef CONFIG_SCHED_EMS
+	domain->ems_dm_ready = !dm_ret && !list_empty(&domain->dm_list);
+#endif
 
 	pr_info("Complete to initialize cpufreq-domain%d\n", domain->id);
 
