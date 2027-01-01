@@ -35,7 +35,7 @@
 #define GPEX_OC_VOLT_MIN_UV	450000U
 #define GPEX_OC_VOLT_MAX_UV	950000U
 
-static const unsigned int gpex_oc_whitelist[] = { 650000U, 611000U };
+static const unsigned int gpex_oc_whitelist[] = { 682500U, 650000U, 611000U };
 
 struct _clock_backend_info {
 	int boot_clock;
@@ -115,8 +115,9 @@ static void gpexbe_clock_oc_init(void)
 		if (cal_dfs_get_opp_voltage(cal_id, GPEX_OC_CARRIER_FREQ,
 					    &carrier_voltage) ||
 		    !carrier_voltage || carrier_voltage != top_v[0] ||
-		    cal_g3d_is_pll_rate_supported(611000) ||
-		    cal_g3d_is_pll_rate_supported(650000))
+		    cal_g3d_is_pll_rate_supported(682500) ||
+		    cal_g3d_is_pll_rate_supported(650000) ||
+		    cal_g3d_is_pll_rate_supported(611000))
 			return;
 	}
 

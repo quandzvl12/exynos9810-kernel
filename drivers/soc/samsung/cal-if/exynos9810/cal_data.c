@@ -199,7 +199,8 @@ int cal_g3d_is_pll_rate_supported(unsigned long rate_khz)
 	struct cmucal_clk *pll_clk;
 	struct cmucal_pll_table table;
 
-	if (rate_khz != 611000 && rate_khz != 650000)
+	if (rate_khz != 611000 && rate_khz != 650000 &&
+	    rate_khz != 682500)
 		return -EINVAL;
 
 	pll_clk = cmucal_get_node(PLL_G3D);
@@ -220,7 +221,8 @@ int cal_g3d_set_pll_rate(unsigned long rate_khz)
 	int ret = 0;
 
 	/* Expose only the carrier and Cadenza-qualified GPU rates. */
-	if (rate_khz != 598000 && rate_khz != 611000 && rate_khz != 650000)
+	if (rate_khz != 598000 && rate_khz != 611000 &&
+	    rate_khz != 650000 && rate_khz != 682500)
 		return -EINVAL;
 
 	pll_clk = cmucal_get_node(PLL_G3D);

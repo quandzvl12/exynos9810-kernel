@@ -228,7 +228,11 @@ static void read_from_dt(void)
 
 	/* CLOCK */
 	gpexbe_devicetree_read_u32("gpu_max_clock", &dt_info.gpu_max_clock);
+	gpexbe_devicetree_read_u32("gpu_max_clock_limit",
+				   &dt_info.gpu_max_clock_limit);
 	gpexbe_devicetree_read_u32("gpu_min_clock", &dt_info.gpu_min_clock);
+	gpexbe_devicetree_read_u32("gpu_dvfs_start_clock",
+				   &dt_info.gpu_dvfs_start_clock);
 	gpexbe_devicetree_read_u32("gpu_pmqos_cpu_cluster_num", &dt_info.gpu_pmqos_cpu_cluster_num);
 
 	gpexbe_devicetree_read_u32_array("gpu_dvfs_table_size", (int *)&dt_info.gpu_dvfs_table_size,
