@@ -1515,6 +1515,16 @@ config SCHED_EHMP
 
 	  If unsure, say N.
 
+config SCHED_EMS
+	bool "Exynos9810 scheduler energy model (model-only stage)"
+	depends on ARM64 && SOC_EXYNOS9810 && SMP && SCHED_MC
+	depends on ARM_EXYNOS_ACME && OF && !SCHED_HMP
+	help
+	  Validate the Exynos9810 scheduler energy tables against CPU topology,
+	  CPUFreq policies and their admitted OPP tables. This initial stage only
+	  publishes a read-only model for diagnostics; eHMP, SchedTune and the
+	  active scheduler placement policy remain unchanged.
+
 config DEFAULT_USE_ENERGY_AWARE
 	bool "Default to enabling the Energy Aware Scheduler feature"
 	default n
