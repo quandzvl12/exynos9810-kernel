@@ -124,48 +124,50 @@ enum {
 	QUAD = 4,
 };
 
-void exynos_hpgov_validate_scale(unsigned int cpu, unsigned int target_freq)
+int exynos_hpgov_validate_scale(unsigned int cpu, unsigned int target_freq)
 {
 	struct cpumask mask;
 	unsigned int max_freq;
 	int cur_mode;
 
 	if (cpumask_test_cpu(cpu, cpu_coregroup_mask(0)) || !exynos_hpgov.enabled)
-		return;
+		return 0;
 
 	cpumask_and(&mask, cpu_online_mask, cpu_coregroup_mask(4));
-	cur_mode = cpumask_weight(&mask);
+	cur_mode = min_t(unsigned int, cpumask_weight(&mask), QUAD);
 	max_freq = exynos_hpgov.maxfreq_table[cur_mode];
 
-	if (max_freq < target_freq) {
-		pr_info("%s: max_freq %u, target_freq %u, cur_mode %d\n",
-			__func__, max_freq, target_freq, cur_mode);
-		BUG_ON(true);
+	if (target_freq > max_freq) {
+		pr_warn_ratelimited("%s: reject BIG target %u kHz; mode %d ceiling %u kHz\n",
+				    __func__, target_freq, cur_mode, max_freq);
+		return -ERANGE;
 	}
 
-	return;
+	return 0;
 }
 
-void exynos_hpgov_validate_hpin(unsigned int cpu)
+int exynos_hpgov_validate_hpin(unsigned int cpu)
 {
 	struct cpumask mask;
 	unsigned int cur_freq, max_freq;
 	int next_mode;
 
 	if (cpumask_test_cpu(cpu, cpu_coregroup_mask(0)) || !exynos_hpgov.enabled)
-		return;
-
+		return 0;
 
 	cpumask_and(&mask, cpu_online_mask, cpu_coregroup_mask(4));
-	next_mode = cpumask_weight(&mask) + 1;
+	next_mode = min_t(unsigned int, cpumask_weight(&mask) + 1, QUAD);
 	max_freq = exynos_hpgov.maxfreq_table[next_mode];
 	cur_freq = (unsigned int)cal_dfs_get_rate(exynos_hpgov.cal_id);
-	pr_debug("%s: max_freq %d, cur_freq %d, next_mode %d \n",
-			__func__, max_freq, cur_freq, next_mode);
 
-	BUG_ON(max_freq < cur_freq);
+	if (cur_freq > max_freq) {
+		pr_warn_ratelimited("%s: defer CPU%u online: BIG clock %u kHz exceeds mode %d ceiling %u kHz\n",
+				    __func__, cpu, cur_freq, next_mode,
+				    max_freq);
+		return -EBUSY;
+	}
 
-	return;
+	return 0;
 }
 
 /**********************************************************************************/

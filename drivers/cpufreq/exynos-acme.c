@@ -235,8 +235,10 @@ static int scale(struct exynos_cpufreq_domain *domain,
 	if (ret)
 		goto fail_scale;
 
-	/* check cur target freq */
-	exynos_hpgov_validate_scale(policy->cpu, target_freq);
+	/* Reject requests above the active-core-count limit without panicking. */
+	ret = exynos_hpgov_validate_scale(policy->cpu, target_freq);
+	if (ret)
+		goto fail_scale;
 
 	/* Scale frequency by hooked function, set_freq() */
 	ret = set_freq(domain, target_freq);
@@ -336,10 +338,19 @@ static int __exynos_cpufreq_target(struct cpufreq_policy *policy,
 	if (!domain->enabled)
 		goto out;
 
-	if (domain->old != get_freq(domain)) {
-		pr_err("oops, inconsistency between domain->old:%d, real clk:%d\n",
-			   domain->old, get_freq(domain));
-		BUG_ON(1);
+	{
+		unsigned int actual_freq = get_freq(domain);
+
+		/*
+		 * CAL may report a rate changed by another hardware policy.
+		 * Reconcile the cached value instead of panicking on a mismatch.
+		 */
+		if (domain->old != actual_freq) {
+			pr_warn_ratelimited("%s: domain%d cached freq %u, CAL freq %u; resync\n",
+					    __func__, domain->id, domain->old,
+					    actual_freq);
+			domain->old = actual_freq;
+		}
 	}
 
 	/*
@@ -707,10 +718,15 @@ EXPORT_SYMBOL(exynos_cpufreq_get_max_freq);
 bool exynos_cpufreq_allow_change_max(unsigned int cpu, unsigned long max)
 {
 	struct exynos_cpufreq_domain *domain = find_domain(cpu);
+	unsigned int actual_freq;
 	bool allow;
 
+	if (!domain)
+		return false;
+
 	mutex_lock(&domain->lock);
-	allow = domain->old <= max;
+	actual_freq = get_freq(domain);
+	allow = actual_freq <= max;
 	mutex_unlock(&domain->lock);
 
 	return allow;
