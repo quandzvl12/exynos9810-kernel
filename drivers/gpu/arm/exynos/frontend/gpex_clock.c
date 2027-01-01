@@ -547,12 +547,22 @@ int gpex_clock_set(int clk)
 
 void gpex_clock_exit_oc_locked(void)
 {
+	int ret = 0;
+
 	lockdep_assert_held(&clk_info.clock_lock);
 
 	gpex_pm_lock();
-	if (gpex_pm_get_status(false))
-		gpexbe_clock_exit_oc_locked();
+	if (gpex_pm_get_status(false)) {
+		ret = gpexbe_clock_exit_oc_locked();
+		/* Keep the frontend cache in sync with the actual PLL/CAL rate. */
+		clk_info.cur_clock = gpexbe_clock_get_rate();
+	}
 	gpex_pm_unlock();
+
+	if (ret)
+		GPU_LOG(MALI_EXYNOS_ERROR,
+			"Failed to restore stock GPU carrier before runtime suspend: %d\n",
+			ret);
 }
 
 int gpex_clock_prepare_runtime_off(void)
