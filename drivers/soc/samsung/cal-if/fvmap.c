@@ -315,6 +315,85 @@ int fvmap_get_opp_voltage(unsigned int id, unsigned int rate,
 	return fvmap_match_opp(rows, count, rate, microvolt);
 }
 
+int fvmap_patch(unsigned int id, unsigned int rate,
+		unsigned int volt)
+{
+	const struct fvmap_header __iomem *header;
+	struct rate_volt_header __iomem *sram;
+	const struct rate_volt *rows;
+	struct rate_volt *ram;
+	unsigned int idx = GET_IDX(id);
+	unsigned int count, offset, levels, old;
+	int match = -1;
+	unsigned int i;
+
+	if (!rate || !volt || !sram_fvmap_base)
+		return -EINVAL;
+
+	if (volt > INT_MAX - (STEP_UV - 1))
+		return -ERANGE;
+
+	volt = roundup(volt, STEP_UV);
+
+	rows = fvmap_get_opps(id, &count);
+	if (!rows)
+		return -ENODATA;
+
+	header = sram_fvmap_base;
+	offset = readw_relaxed(&header[idx].o_ratevolt);
+	levels = readb_relaxed(&header[idx].num_of_lv);
+
+	if (!fvmap_rate_span_valid(offset, levels))
+		return -EINVAL;
+
+	if (levels != count)
+		return -EINVAL;
+
+	sram = sram_fvmap_base + offset;
+	ram = fvmap_base +
+		((struct fvmap_header *)fvmap_base)[idx].o_ratevolt;
+
+	for (i = 0; i < count; i++) {
+		if (rows[i].rate !=
+		    readl_relaxed(&sram->table[i].rate))
+			return -EINVAL;
+
+		if (rows[i].rate == rate) {
+			if (match >= 0)
+				return -EINVAL;
+
+			match = i;
+		}
+	}
+
+	if (match < 0)
+		return -ENOENT;
+
+	/* Zero marks an unverified mirror. Never use it as a rollback target. */
+	old = READ_ONCE(ram[match].volt);
+	if (!old)
+		return -EIO;
+	if (readl_relaxed(&sram->table[match].volt) != old)
+		goto invalidate;
+
+	writel_relaxed(volt, &sram->table[match].volt);
+	if (readl_relaxed(&sram->table[match].volt) != volt) {
+		writel_relaxed(old, &sram->table[match].volt);
+		if (readl_relaxed(&sram->table[match].volt) != old)
+			goto invalidate;
+		return -EIO;
+	}
+
+	WRITE_ONCE(ram[match].volt, volt);
+
+	return volt;
+
+invalidate:
+	WRITE_ONCE(ram[match].volt, 0);
+	pr_err("FVMAP %#x rate %u: SRAM diverged, invalidating mirror\n", id, rate);
+	return -EIO;
+}
+
 int fvmap_get_raw_voltage_table(unsigned int id)
 {
 	struct fvmap_header *fvmap_header;

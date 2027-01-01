@@ -363,13 +363,17 @@ void gpex_pm_runtime_off_prepare(struct device *dev)
 	/* power up from ifpo down state before going to full rtpm power off */
 	gpex_ifpo_power_up();
 	gpex_tsg_reset_count(0);
-	gpex_dvfs_stop();
-
-	gpex_clock_prepare_runtime_off();
 	gpexwa_wakeup_clock_set();
-	gpex_qos_set_from_clock(0);
 
-	pm.power_status = false;
+	/* Restore the stock carrier before the GPU power domain shuts off. */
+	gpex_clock_mutex_lock();
+	gpex_clock_exit_oc_locked();
+	gpex_clock_prepare_runtime_off();
+	WRITE_ONCE(pm.power_status, false);
+	gpex_clock_mutex_unlock();
+
+	gpex_dvfs_stop();
+	gpex_qos_set_from_clock(0);
 }
 
 int gpex_pm_init(void)

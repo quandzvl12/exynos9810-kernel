@@ -81,18 +81,31 @@ static int gpex_clock_update_config_data_from_dt(void)
 	int ret = 0;
 	struct freq_volt *fv_array;
 	dt_clock_item *dt_clock_table;
-	int asv_lv_num;
+	int asv_lv_num, cal_max;
 	int i, j, first_valid = -1, last_valid = -1;
 	int max_idx, min_idx;
 
 	clk_info.gpu_max_clock = gpexbe_devicetree_get_int(gpu_max_clock);
 	clk_info.gpu_min_clock = gpexbe_devicetree_get_int(gpu_min_clock);
-	clk_info.boot_clock = gpexbe_clock_get_boot_freq();
-	clk_info.gpu_max_clock_limit = gpexbe_clock_get_max_freq();
+	clk_info.boot_clock = gpexbe_devicetree_get_int(gpu_dvfs_start_clock);
+	if (!clk_info.boot_clock)
+		clk_info.boot_clock = gpexbe_clock_get_boot_freq();
+
+	cal_max = gpexbe_clock_get_oc_max_freq();
+	if (cal_max < clk_info.gpu_min_clock || clk_info.gpu_min_clock <= 0)
+		return -EINVAL;
+
+	if (clk_info.gpu_max_clock > cal_max)
+		clk_info.gpu_max_clock = cal_max;
+	clk_info.gpu_max_clock_limit = gpexbe_devicetree_get_int(gpu_max_clock_limit);
+	if (clk_info.gpu_max_clock_limit <= 0 ||
+	    clk_info.gpu_max_clock_limit > cal_max)
+		clk_info.gpu_max_clock_limit = cal_max;
 
 	clk_info.table_size = gpexbe_devicetree_get_int(gpu_dvfs_table_size.row);
 	if (clk_info.table_size <= 0 || clk_info.gpu_max_clock <= 0 ||
-	    clk_info.gpu_min_clock <= 0 || clk_info.gpu_min_clock > clk_info.gpu_max_clock)
+	    clk_info.gpu_min_clock <= 0 ||
+	    clk_info.gpu_min_clock > clk_info.gpu_max_clock)
 		return -EINVAL;
 
 	clk_info.table = kcalloc(clk_info.table_size, sizeof(gpu_clock_info), GFP_KERNEL);
@@ -100,12 +113,16 @@ static int gpex_clock_update_config_data_from_dt(void)
 		return -ENOMEM;
 
 	asv_lv_num = gpexbe_clock_get_level_num();
-	if (asv_lv_num <= 0 || asv_lv_num > 48)
-		return -EINVAL;
+	if (asv_lv_num <= 0 || asv_lv_num > 48) {
+		ret = -EINVAL;
+		goto free_table;
+	}
 
 	fv_array = kcalloc(asv_lv_num, sizeof(*fv_array), GFP_KERNEL);
-	if (!fv_array)
-		return -ENOMEM;
+	if (!fv_array) {
+		ret = -ENOMEM;
+		goto free_table;
+	}
 
 	dt_clock_table = gpexbe_devicetree_get_clock_table();
 	if (!dt_clock_table) {
@@ -122,11 +139,13 @@ static int gpex_clock_update_config_data_from_dt(void)
 		goto free_fv_array;
 	}
 
+	/* Map firmware-calibrated OPPs first. */
 	for (i = 0; i < asv_lv_num; i++) {
 		int cal_freq = fv_array[i].freq;
 		int cal_vol = fv_array[i].volt;
 
-		if (cal_freq < clk_info.gpu_min_clock)
+		if (cal_freq < clk_info.gpu_min_clock ||
+		    cal_freq > cal_max || !cal_vol)
 			continue;
 
 		for (j = 0; j < clk_info.table_size; j++) {
@@ -138,9 +157,25 @@ static int gpex_clock_update_config_data_from_dt(void)
 		}
 	}
 
+	/* Virtual OPPs are visible only when the backend validated their carrier. */
 	for (j = 0; j < clk_info.table_size; j++) {
-		pr_info("gpex: dvfs row %d: dt=%d kHz, CAL level %s\n", j,
-			dt_clock_table[j].clock, clk_info.table[j].clock ? "found" : "missing");
+		unsigned int rate = dt_clock_table[j].clock;
+		unsigned int voltage;
+
+		if (!clk_info.table[j].clock &&
+		    rate <= clk_info.gpu_max_clock &&
+		    rate >= clk_info.gpu_min_clock &&
+		    gpexbe_clock_is_oc_freq(rate) &&
+		    !gpexbe_clock_get_oc_voltage(rate, &voltage) && voltage) {
+			clk_info.table[j].clock = rate;
+			clk_info.table[j].voltage = voltage;
+		}
+	}
+
+	for (j = 0; j < clk_info.table_size; j++) {
+		pr_info("gpex: dvfs row %d: dt=%d kHz, %s\n", j,
+			dt_clock_table[j].clock,
+			clk_info.table[j].clock ? "CAL/OC-backed" : "unavailable");
 		if (clk_info.table[j].clock) {
 			if (first_valid < 0)
 				first_valid = j;
@@ -153,12 +188,9 @@ static int gpex_clock_update_config_data_from_dt(void)
 		goto free_fv_array;
 	}
 
-	/* A missing top row is safe only when the max is clamped to a CAL row. */
-	if (clk_info.table[first_valid].clock < clk_info.gpu_max_clock) {
-		pr_warn("gpex: CAL has no %d kHz level, limiting max clock to %d kHz\n",
-			clk_info.gpu_max_clock, clk_info.table[first_valid].clock);
+	/* Keep the ceiling at or below the highest admitted level. */
+	if (clk_info.table[first_valid].clock < clk_info.gpu_max_clock)
 		clk_info.gpu_max_clock = clk_info.table[first_valid].clock;
-	}
 
 	max_idx = gpex_clock_get_table_idx(clk_info.gpu_max_clock);
 	if (max_idx < 0) {
@@ -166,9 +198,8 @@ static int gpex_clock_update_config_data_from_dt(void)
 		goto free_fv_array;
 	}
 
-	/* Clamp a missing minimum to the lowest CAL row supported by this DT. */
 	if (gpex_clock_get_table_idx(clk_info.gpu_min_clock) < 0) {
-		pr_warn("gpex: CAL has no %d kHz minimum; using %d kHz\n",
+		pr_warn("gpex: requested minimum %d kHz absent; using %d kHz\n",
 			clk_info.gpu_min_clock, clk_info.table[last_valid].clock);
 		clk_info.gpu_min_clock = clk_info.table[last_valid].clock;
 	}
@@ -179,32 +210,34 @@ static int gpex_clock_update_config_data_from_dt(void)
 		goto free_fv_array;
 	}
 
-	/* No missing rows are allowed between the active max and min levels. */
 	for (j = max_idx; j <= min_idx; j++) {
-		if (!clk_info.table[j].clock || !clk_info.table[j].voltage) {
+		if (!clk_info.table[j].clock || !clk_info.table[j].voltage ||
+		    (j > max_idx &&
+		     clk_info.table[j - 1].clock <= clk_info.table[j].clock)) {
 			GPU_LOG(MALI_EXYNOS_ERROR,
-				"Missing CAL-backed GPU OPP at active DVFS row %d\n", j);
+				"Invalid GPU OPP at active DVFS row %d\n", j);
 			ret = -ENODATA;
 			goto free_fv_array;
 		}
 	}
 
-	if (!clk_info.gpu_max_clock_limit ||
-	    clk_info.gpu_max_clock_limit > clk_info.gpu_max_clock)
+	if (clk_info.gpu_max_clock_limit > clk_info.gpu_max_clock)
 		clk_info.gpu_max_clock_limit = clk_info.gpu_max_clock;
-	else if (clk_info.gpu_max_clock_limit < clk_info.gpu_max_clock) {
-		int limit = gpex_get_valid_gpu_clock(clk_info.gpu_max_clock_limit, false);
-
-		if (limit < clk_info.gpu_min_clock) {
-			ret = -ERANGE;
-			goto free_fv_array;
-		}
-		clk_info.gpu_max_clock_limit = limit;
+	clk_info.gpu_max_clock_limit =
+		gpex_get_valid_gpu_clock(clk_info.gpu_max_clock_limit, false);
+	if (clk_info.gpu_max_clock_limit < clk_info.gpu_min_clock) {
+		ret = -ERANGE;
+		goto free_fv_array;
 	}
 
 	ret = 0;
 free_fv_array:
 	kfree(fv_array);
+free_table:
+	if (ret) {
+		kfree(clk_info.table);
+		clk_info.table = NULL;
+	}
 	return ret;
 }
 
@@ -233,11 +266,20 @@ static int set_clock_using_calapi(int clk)
 
 	gpexbe_debug_dbg_snapshot_freq_in(clk_info.cur_clock, clk);
 
-	gpexbe_clock_set_rate(clk);
+	ret = gpexbe_clock_set_rate(clk);
 
 	gpexbe_debug_dbg_snapshot_freq_out(clk_info.cur_clock, clk);
 
+	if (ret)
+		goto err;
+
 	clk_info.cur_clock = gpexbe_clock_get_rate();
+	if (clk_info.cur_clock != clk) {
+		ret = -EIO;
+		GPU_LOG(MALI_EXYNOS_ERROR,
+			"GPU clock readback mismatch: requested %d kHz, actual %d kHz\n",
+			clk, clk_info.cur_clock);
+	}
 
 	GPU_LOG_DETAILED(MALI_EXYNOS_DEBUG, LSI_CLOCK_VALUE, clk, clk_info.cur_clock,
 			 "clock set: %d, clock get: %d\n", clk, clk_info.cur_clock);
@@ -339,7 +381,12 @@ static int gpex_clock_set_helper(int clock)
 	if (is_up)
 		gpex_qos_set_from_clock(clock);
 
-	set_clock_using_calapi(clock);
+	ret = set_clock_using_calapi(clock);
+	if (ret) {
+		if (is_up)
+			gpex_qos_set_from_clock(clk_info.cur_clock);
+		return ret;
+	}
 
 	if (!is_up)
 		gpex_qos_set_from_clock(clock);
@@ -366,28 +413,23 @@ int gpex_clock_init_time_in_state(void)
 
 static int gpu_check_target_clock(int clock)
 {
+	int ceiling = clk_info.gpu_max_clock_limit;
 	int target_clock = clock;
 
 	if (gpex_clock_get_table_idx(target_clock) < 0)
-		return -1;
+		return -EINVAL;
 
-	if (!gpex_dvfs_get_status())
-		return target_clock;
+	if (gpex_dvfs_get_status()) {
+		if (clk_info.min_lock > 0 && gpex_pm_get_power_status())
+			target_clock = max(target_clock, clk_info.min_lock);
+		if (clk_info.max_lock > 0)
+			ceiling = min(ceiling, clk_info.max_lock);
+	}
 
-	GPU_LOG(MALI_EXYNOS_DEBUG, "clock: %d, min: %d, max: %d\n", clock, clk_info.min_lock,
-		clk_info.max_lock);
-
-	if ((clk_info.min_lock > 0) && (gpex_pm_get_power_status()) &&
-	    ((target_clock < clk_info.min_lock) || (clk_info.cur_clock < clk_info.min_lock)))
-		target_clock = clk_info.min_lock;
-
-	if ((clk_info.max_lock > 0) && (target_clock > clk_info.max_lock))
-		target_clock = clk_info.max_lock;
-
-	/* TODO: I don't think this required as it is set in gpex_dvfs_set_clock_callback */
-	//gpex_dvfs_set_step(gpex_clock_get_table_idx(target_clock));
-
-	return target_clock;
+	/* Thermal, firmware and user maxima always win a floor conflict. */
+	if (ceiling <= 0)
+		return -EINVAL;
+	return min(target_clock, ceiling);
 }
 
 /*******************************************************
@@ -484,8 +526,12 @@ int gpex_clock_set(int clk)
 
 	gpex_pm_unlock();
 
-	/* QOS is set here */
-	gpex_clock_set_helper(target_clk);
+	/* QoS and hardware clock programming are one transaction. */
+	ret = gpex_clock_set_helper(target_clk);
+	if (ret) {
+		mutex_unlock(&clk_info.clock_lock);
+		return ret;
+	}
 
 	ret = gpex_dvfs_set_clock_callback();
 
@@ -494,6 +540,16 @@ int gpex_clock_set(int clk)
 	GPU_LOG(MALI_EXYNOS_DEBUG, "clk[%d -> %d]\n", prev_clk, target_clk);
 
 	return ret;
+}
+
+void gpex_clock_exit_oc_locked(void)
+{
+	lockdep_assert_held(&clk_info.clock_lock);
+
+	gpex_pm_lock();
+	if (gpex_pm_get_status(false))
+		gpexbe_clock_exit_oc_locked();
+	gpex_pm_unlock();
 }
 
 int gpex_clock_prepare_runtime_off(void)

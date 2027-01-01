@@ -227,6 +227,7 @@ int gpex_get_valid_gpu_clock(int clock, bool is_round_up);
 /**
  * gpex_clock_mutex_lock() - acquire gpu clock mutex
  */
+void gpex_clock_exit_oc_locked(void);
 void gpex_clock_mutex_lock(void);
 
 /**
