@@ -45,7 +45,7 @@ static int ems_check_policy(const struct cpumask *group,
 			    unsigned int *reference)
 {
 	struct cpufreq_policy *policy;
-	unsigned int cpu;
+	int cpu;
 	bool matches;
 	int ret = -EAGAIN;
 
@@ -155,8 +155,8 @@ static int ems_read_opps(struct ems_group *group, const struct cpumask *cpus)
 	struct cpufreq_frequency_table *entry;
 	struct cpufreq_policy *policy;
 	struct ems_opp *opps;
-	unsigned int count = 0, i = 0, cpu;
-	int ret = -EAGAIN;
+	unsigned int count = 0, i = 0;
+	int cpu, ret = -EAGAIN;
 
 	cpu = cpumask_first_and(cpus, cpu_online_mask);
 	if (cpu >= nr_cpu_ids)
@@ -211,9 +211,10 @@ out:
 
 static int ems_read_group(struct ems_group *group, const struct cpumask *cpus)
 {
-	unsigned int first = cpumask_first(cpus), i;
+	int first = cpumask_first(cpus);
+	unsigned int i, qos_min, qos_max;
 	int package = topology_physical_package_id(first);
-	unsigned int cpu, qos_min, qos_max;
+	int cpu;
 	bool dm_ready;
 	int ret;
 
@@ -278,8 +279,7 @@ static void ems_free_model(struct ems_model *model)
 static int ems_build_model(struct ems_model *candidate)
 {
 	cpumask_t covered;
-	unsigned int cpu;
-	int ret = 0;
+	int cpu, ret = 0;
 
 	cpumask_clear(&covered);
 	get_online_cpus();
