@@ -1018,8 +1018,11 @@ static int exynos_hp_gov_pm_suspend_notifier(struct notifier_block *notifier,
 	if (online_cnt > cpumask_weight(cpu_coregroup_mask(0)))
 		while (cpumask_weight(cpu_online_mask) < online_cnt) {
 			msleep(3);
-			if (time_after(jiffies, timeout))
-				BUG_ON(1);
+			if (time_after(jiffies, timeout)) {
+				pr_err("HP_GOV: suspend aborted; online CPU count %u, required %u\n",
+				       cpumask_weight(cpu_online_mask), online_cnt);
+				return NOTIFY_BAD;
+			}
 		}
 
 	exynos_hpgov.suspend = true;
