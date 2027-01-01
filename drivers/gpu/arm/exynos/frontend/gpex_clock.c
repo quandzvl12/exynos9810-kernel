@@ -18,6 +18,8 @@
  * http://www.gnu.org/licenses/gpl-2.0.html.
  */
 
+#include <linux/kernel.h>
+#include <linux/lockdep.h>
 #include <linux/slab.h>
 
 #include <gpex_clock.h>
