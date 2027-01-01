@@ -819,6 +819,137 @@ static __init void set_policy(struct exynos_cpufreq_domain *domain)
 
 static __init void init_sysfs(void) { }
 
+static bool exynos_cpufreq_rate_valid(unsigned long rate,
+				      unsigned int min_freq,
+				      unsigned int max_freq)
+{
+	return rate >= min_freq && rate <= max_freq;
+}
+
+static int exynos_cpufreq_extra_opp_index(const unsigned long *rates,
+					  unsigned int count,
+					  unsigned int rate,
+					  unsigned int min_freq,
+					  unsigned int max_freq)
+{
+	int index = -ENODATA;
+	unsigned int i;
+
+	if (!rate || rate < min_freq || rate > max_freq)
+		return -ERANGE;
+
+	for (i = 0; i < count; i++) {
+		if (rates[i] != rate)
+			continue;
+		if (index >= 0)
+			return -EINVAL;
+		index = i;
+	}
+
+	return index;
+}
+
+/*
+ * Re-enable only CAL rates explicitly allowed by the board and backed by one
+ * exact, non-zero FVMAP rate/voltage pair. No voltage is synthesized here.
+ */
+static __init void init_extra_opps(struct exynos_cpufreq_domain *domain,
+				   const unsigned long *rates,
+				   struct device *dev, bool high)
+{
+	const char *name = high ? "cadenza,extra-high-opp-khz" :
+				  "cadenza,extra-low-opp-khz";
+	const struct property *prop;
+	const __be32 *allowlist;
+	unsigned int qos_class, cal_min, lower, upper, prev = 0;
+	int bytes, count, i;
+
+	prop = of_find_property(domain->dn, name, NULL);
+	if (!prop)
+		return;
+
+	allowlist = prop->value;
+	bytes = prop->length;
+	if (of_property_read_u32(domain->dn, "pm_qos-max-class", &qos_class) ||
+	    (qos_class != PM_QOS_CLUSTER0_FREQ_MAX &&
+	     (high || qos_class != PM_QOS_CLUSTER1_FREQ_MAX)) ||
+	    !allowlist || bytes <= 0 || bytes % sizeof(*allowlist))
+		goto malformed;
+
+	count = bytes / sizeof(*allowlist);
+	if (count > domain->table_size)
+		goto malformed;
+
+	for (i = 0; i < count; i++) {
+		unsigned int rate = be32_to_cpu(allowlist[i]);
+
+		if (rate <= prev)
+			goto malformed;
+		prev = rate;
+	}
+
+	cal_min = cal_dfs_get_min_freq(domain->cal_id);
+	if (!cal_min || !domain->base_min_freq || !domain->base_max_freq ||
+	    (high && (!domain->capacity_ref_freq ||
+		      domain->capacity_ref_freq <= domain->base_max_freq)))
+		goto malformed;
+
+	lower = high ? domain->base_max_freq + 1 :
+		(qos_class == PM_QOS_CLUSTER0_FREQ_MAX ? 1 : cal_min);
+	upper = high ? domain->capacity_ref_freq : domain->base_min_freq - 1;
+	if (!upper || lower > upper)
+		goto malformed;
+
+	for (i = 0; i < count; i++) {
+		unsigned int rate = be32_to_cpu(allowlist[i]);
+		unsigned int voltage;
+		int index, ret;
+
+		index = exynos_cpufreq_extra_opp_index(rates, domain->table_size,
+						       rate, lower, upper);
+		if (index < 0) {
+			pr_warn("domain%d: rejected extra OPP %u kHz: %d\n",
+				domain->id, rate, index);
+			continue;
+		}
+
+		ret = cal_dfs_get_opp_voltage(domain->cal_id, rate, &voltage);
+		if (ret) {
+			pr_warn("domain%d: no unique FVMAP voltage for %u kHz: %d\n",
+				domain->id, rate, ret);
+			continue;
+		}
+
+		if (!dev) {
+			pr_warn("domain%d: no CPU device for extra OPP %u kHz\n",
+				domain->id, rate);
+			continue;
+		}
+
+		ret = dev_pm_opp_add(dev, rate * 1000UL, voltage);
+		if (ret) {
+			pr_warn("domain%d: failed to register extra OPP %u kHz: %d\n",
+				domain->id, rate, ret);
+			continue;
+		}
+
+		domain->freq_table[index].frequency = rate;
+		if (high)
+			domain->max_freq = max(domain->max_freq, rate);
+		else
+			domain->min_freq = min(domain->min_freq, rate);
+
+		pr_info("domain%d: admitted extra OPP %u kHz at %u uV\n",
+			domain->id, rate, voltage);
+	}
+
+	return;
+
+malformed:
+	pr_warn("domain%d: invalid %s allowlist or bounds\n", domain->id, name);
+}
+
+
 static __init int init_table(struct exynos_cpufreq_domain *domain)
 {
 	unsigned int index;
@@ -829,11 +960,6 @@ static __init int init_table(struct exynos_cpufreq_domain *domain)
 	struct device *dev;
 	int ret = 0;
 
-	/*
-	 * Initialize frequency and voltage table of domain.
-	 * Allocate temporary table to get DVFS table from CAL.
-	 * Deliver this table to CAL API, then CAL fills the information.
-	 */
 	table = kzalloc(sizeof(unsigned long) * domain->table_size, GFP_KERNEL);
 	if (!table)
 		return -ENOMEM;
@@ -847,45 +973,38 @@ static __init int init_table(struct exynos_cpufreq_domain *domain)
 	cal_dfs_get_rate_table(domain->cal_id, table);
 	cal_dfs_get_asv_table(domain->cal_id, volt_table);
 
+	dev = get_cpu_device(cpumask_first(&domain->cpus));
 	for (index = 0; index < domain->table_size; index++) {
 		domain->freq_table[index].driver_data = index;
+		domain->freq_table[index].frequency = CPUFREQ_ENTRY_INVALID;
 
-		pr_info("acme: dom%u lv%u cal=%lu kHz volt=%u uV%s\n", domain->id, index,
-			table[index], volt_table[index],
-			(table[index] > domain->max_freq || table[index] < domain->min_freq) ? " (masked)" : "");
-
-		if (table[index] > domain->max_freq)
-			domain->freq_table[index].frequency = CPUFREQ_ENTRY_INVALID;
-		else if (table[index] < domain->min_freq)
-			domain->freq_table[index].frequency = CPUFREQ_ENTRY_INVALID;
-		else {
-			struct cpumask mask;
+		if (exynos_cpufreq_rate_valid(table[index],
+					      domain->base_min_freq,
+					      domain->base_max_freq)) {
 			domain->freq_table[index].frequency = table[index];
-			/* Add OPP table to first cpu of domain */
-			dev = get_cpu_device(cpumask_first(&domain->cpus));
-			if (!dev)
-				continue;
-			cpumask_and(&mask, &domain->cpus, cpu_online_mask);
-			dev_pm_opp_add(get_cpu_device(cpumask_first(&mask)),
-						   table[index] * 1000, volt_table[index]);
+			if (dev)
+				dev_pm_opp_add(dev, table[index] * 1000UL,
+					       volt_table[index]);
 		}
 
-		/* Initialize table of DVFS manager constraint */
 		list_for_each_entry(dm, &domain->dm_list, list)
-		dm->c.freq_table[index].master_freq = table[index];
+			dm->c.freq_table[index].master_freq = table[index];
 
-		/* Initialize table of UFC */
 		list_for_each_entry(ufc, &domain->ufc_list, list)
-		ufc->info.freq_table[index].master_freq =
-		domain->freq_table[index].frequency;
-
+			ufc->info.freq_table[index].master_freq =
+				domain->freq_table[index].frequency;
 	}
+
+	/* Register only board-allowlisted CAL rows with exact FVMAP voltages. */
+	init_extra_opps(domain, table, dev, false);
+	init_extra_opps(domain, table, dev, true);
+
 	domain->freq_table[index].driver_data = index;
 	domain->freq_table[index].frequency = CPUFREQ_TABLE_END;
 
 	kfree(volt_table);
 
-	free_table:
+free_table:
 	kfree(table);
 
 	return ret;
@@ -1312,6 +1431,18 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 		domain->min_freq = arg_cpu_min_c2;
 		pr_info("ACME: big max requested=%lu, CAL/DT max=%u, effective=%u kHz\n",
 			requested_max_freq, supported_max_freq, domain->max_freq);
+	}
+
+	domain->base_min_freq = domain->min_freq;
+	domain->base_max_freq = domain->max_freq;
+	domain->capacity_ref_freq = 0;
+	if (domain->pm_qos_max_class == PM_QOS_CLUSTER0_FREQ_MAX) {
+		unsigned int capacity_ref;
+		if (of_property_count_u32_elems(dn, "cadenza,capacity-ref-khz") == 1 &&
+		    !of_property_read_u32(dn, "cadenza,capacity-ref-khz",
+					  &capacity_ref) &&
+		    capacity_ref >= domain->base_max_freq)
+			domain->capacity_ref_freq = capacity_ref;
 	}
 
 	domain->boot_freq = cal_dfs_get_boot_freq(domain->cal_id);

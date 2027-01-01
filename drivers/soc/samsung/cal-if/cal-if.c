@@ -301,6 +301,12 @@ int cal_dfs_get_asv_table(unsigned int id, unsigned int *table)
 	return fvmap_get_voltage_table(id, table);
 }
 
+int cal_dfs_get_opp_voltage(unsigned int id, unsigned int rate,
+			    unsigned int *microvolt)
+{
+	return fvmap_get_opp_voltage(id, rate, microvolt);
+}
+
 void cal_dfs_set_volt_margin(unsigned int id, int volt)
 {
 	if (IS_ACPM_VCLK(id))
