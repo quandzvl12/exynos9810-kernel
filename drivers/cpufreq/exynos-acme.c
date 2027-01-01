@@ -861,6 +861,7 @@ static __init void init_extra_opps(struct exynos_cpufreq_domain *domain,
 				  "cadenza,extra-low-opp-khz";
 	const struct property *prop;
 	const __be32 *allowlist;
+	struct exynos_ufc *ufc;
 	unsigned int qos_class, cal_min, lower, upper, prev = 0;
 	int bytes, count, i;
 
@@ -934,6 +935,9 @@ static __init void init_extra_opps(struct exynos_cpufreq_domain *domain,
 		}
 
 		domain->freq_table[index].frequency = rate;
+		list_for_each_entry(ufc, &domain->ufc_list, list)
+			ufc->info.freq_table[index].master_freq = rate;
+
 		if (high)
 			domain->max_freq = max(domain->max_freq, rate);
 		else
@@ -942,6 +946,11 @@ static __init void init_extra_opps(struct exynos_cpufreq_domain *domain,
 		pr_info("domain%d: admitted extra OPP %u kHz at %u uV\n",
 			domain->id, rate, voltage);
 	}
+
+#ifdef CONFIG_SEC_PM
+	domain->max_usable_freq = domain->max_freq;
+	domain->min_usable_freq = domain->min_freq;
+#endif
 
 	return;
 
@@ -1071,8 +1080,7 @@ static int init_constraint_table_ect(struct exynos_cpufreq_domain *domain,
 	void *block;
 	struct ect_minlock_domain *ect_domain;
 	const char *ect_name;
-	unsigned int index, c_index;
-	bool valid_row = false;
+	unsigned int index, c_index, base_vote;
 	int ret;
 
 	if (dm->c.constraint_dm_type != DM_MIF)
@@ -1087,30 +1095,42 @@ static int init_constraint_table_ect(struct exynos_cpufreq_domain *domain,
 		return -ENODEV;
 
 	ect_domain = ect_minlock_get_domain(block, (char *)ect_name);
-	if (!ect_domain)
+	if (!ect_domain || !ect_domain->level || !ect_domain->num_of_level)
 		return -ENODEV;
+
+	/* Extra low CL0 rows inherit the MIF vote of the original min OPP. */
+	base_vote = ect_domain->level[0].sub_frequencies;
+	for (c_index = 0; c_index < ect_domain->num_of_level; c_index++) {
+		if (ect_domain->level[c_index].main_frequencies == domain->base_min_freq) {
+			base_vote = ect_domain->level[c_index].sub_frequencies;
+			break;
+		}
+	}
 
 	for (index = 0; index < domain->table_size; index++) {
 		unsigned int freq = domain->freq_table[index].frequency;
+		bool valid_row = false;
+
+		if (freq == CPUFREQ_ENTRY_INVALID)
+			continue;
 
 		for (c_index = 0; c_index < ect_domain->num_of_level; c_index++) {
-			/* find row same as frequency */
 			if (freq == ect_domain->level[c_index].main_frequencies) {
-				dm->c.freq_table[index].constraint_freq
-				= ect_domain->level[c_index].sub_frequencies;
+				dm->c.freq_table[index].constraint_freq =
+					ect_domain->level[c_index].sub_frequencies;
 				valid_row = true;
 				break;
 			}
 		}
 
-		/*
-		 * Due to higher levels of constraint_freq should not be NULL,
-		 * they should be filled with highest value of sub_frequencies of ect
-		 * until finding first(highest) domain frequency fit with main_frequeucy of ect.
-		 */
-		if (!valid_row)
-			dm->c.freq_table[index].constraint_freq
-			= ect_domain->level[0].sub_frequencies;
+		if (!valid_row) {
+			if (domain->pm_qos_max_class == PM_QOS_CLUSTER0_FREQ_MAX &&
+			    freq < domain->base_min_freq)
+				dm->c.freq_table[index].constraint_freq = base_vote;
+			else
+				dm->c.freq_table[index].constraint_freq =
+					ect_domain->level[0].sub_frequencies;
+		}
 	}
 
 	return 0;
@@ -1159,6 +1179,24 @@ static int init_constraint_table_dt(struct exynos_cpufreq_domain *domain,
 	return 0;
 }
 
+static unsigned int exynos_cpufreq_compact_dm_table(struct exynos_dm_freq *rows,
+						    const struct cpufreq_frequency_table *table,
+						    unsigned int size)
+{
+	unsigned int i, count = 0;
+
+	for (i = 0; i < size; i++) {
+		if (table[i].frequency == CPUFREQ_ENTRY_INVALID ||
+		    table[i].frequency == CPUFREQ_TABLE_END)
+			continue;
+		if (count != i)
+			rows[count] = rows[i];
+		count++;
+	}
+
+	return count;
+}
+
 static int init_dm(struct exynos_cpufreq_domain *domain,
 				   struct device_node *dn)
 {
@@ -1202,7 +1240,10 @@ static int init_dm(struct exynos_cpufreq_domain *domain,
 				continue;
 		}
 
-		dm->c.table_length = domain->table_size;
+		dm->c.table_length = exynos_cpufreq_compact_dm_table(
+				dm->c.freq_table, domain->freq_table, domain->table_size);
+		if (!dm->c.table_length)
+			continue;
 
 		ret = register_exynos_dm_constraint_table(domain->dm_type, &dm->c);
 		if (ret)
@@ -1436,13 +1477,17 @@ static __init int init_domain(struct exynos_cpufreq_domain *domain,
 	domain->base_min_freq = domain->min_freq;
 	domain->base_max_freq = domain->max_freq;
 	domain->capacity_ref_freq = 0;
-	if (domain->pm_qos_max_class == PM_QOS_CLUSTER0_FREQ_MAX) {
+	if (domain->id == 0) {
 		unsigned int capacity_ref;
 		if (of_property_count_u32_elems(dn, "cadenza,capacity-ref-khz") == 1 &&
 		    !of_property_read_u32(dn, "cadenza,capacity-ref-khz",
 					  &capacity_ref) &&
-		    capacity_ref >= domain->base_max_freq)
-			domain->capacity_ref_freq = capacity_ref;
+		    capacity_ref >= domain->base_max_freq) {
+			capacity_ref = min_t(unsigned int, capacity_ref,
+					     (unsigned int)arg_cpu_max_c1);
+			if (capacity_ref > domain->base_max_freq)
+				domain->capacity_ref_freq = capacity_ref;
+		}
 	}
 
 	domain->boot_freq = cal_dfs_get_boot_freq(domain->cal_id);

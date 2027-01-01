@@ -80,72 +80,132 @@ static int gpex_clock_update_config_data_from_dt(void)
 {
 	int ret = 0;
 	struct freq_volt *fv_array;
+	dt_clock_item *dt_clock_table;
 	int asv_lv_num;
-	int i, j;
+	int i, j, first_valid = -1, last_valid = -1;
+	int max_idx, min_idx;
 
 	clk_info.gpu_max_clock = gpexbe_devicetree_get_int(gpu_max_clock);
 	clk_info.gpu_min_clock = gpexbe_devicetree_get_int(gpu_min_clock);
 	clk_info.boot_clock = gpexbe_clock_get_boot_freq();
 	clk_info.gpu_max_clock_limit = gpexbe_clock_get_max_freq();
 
-	/* TODO: rename the table_size variable to something more sensible like  row_cnt */
 	clk_info.table_size = gpexbe_devicetree_get_int(gpu_dvfs_table_size.row);
+	if (clk_info.table_size <= 0 || clk_info.gpu_max_clock <= 0 ||
+	    clk_info.gpu_min_clock <= 0 || clk_info.gpu_min_clock > clk_info.gpu_max_clock)
+		return -EINVAL;
+
 	clk_info.table = kcalloc(clk_info.table_size, sizeof(gpu_clock_info), GFP_KERNEL);
+	if (!clk_info.table)
+		return -ENOMEM;
 
 	asv_lv_num = gpexbe_clock_get_level_num();
-	fv_array = kcalloc(asv_lv_num, sizeof(*fv_array), GFP_KERNEL);
+	if (asv_lv_num <= 0 || asv_lv_num > 48)
+		return -EINVAL;
 
+	fv_array = kcalloc(asv_lv_num, sizeof(*fv_array), GFP_KERNEL);
 	if (!fv_array)
 		return -ENOMEM;
 
+	dt_clock_table = gpexbe_devicetree_get_clock_table();
+	if (!dt_clock_table) {
+		ret = -EINVAL;
+		goto free_fv_array;
+	}
+
 	ret = gpexbe_clock_get_rate_asv_table(fv_array, asv_lv_num);
-	if (!ret)
-		GPU_LOG(MALI_EXYNOS_ERROR, "Failed to get G3D ASV table from CAL IF\n");
+	if (ret != asv_lv_num) {
+		GPU_LOG(MALI_EXYNOS_ERROR,
+			"Failed to get complete G3D ASV table from CAL IF (%d/%d)\n",
+			ret, asv_lv_num);
+		ret = -ENODATA;
+		goto free_fv_array;
+	}
 
 	for (i = 0; i < asv_lv_num; i++) {
 		int cal_freq = fv_array[i].freq;
 		int cal_vol = fv_array[i].volt;
-		dt_clock_item *dt_clock_table = gpexbe_devicetree_get_clock_table();
 
-		if (cal_freq <= clk_info.gpu_max_clock && cal_freq >= clk_info.gpu_min_clock) {
-			for (j = 0; j < clk_info.table_size; j++) {
-				if (cal_freq == dt_clock_table[j].clock) {
-					clk_info.table[j].clock = cal_freq;
-					clk_info.table[j].voltage = cal_vol;
-				}
+		if (cal_freq < clk_info.gpu_min_clock)
+			continue;
+
+		for (j = 0; j < clk_info.table_size; j++) {
+			if (cal_freq == dt_clock_table[j].clock) {
+				clk_info.table[j].clock = cal_freq;
+				clk_info.table[j].voltage = cal_vol;
+				break;
 			}
 		}
 	}
 
-	{
-		dt_clock_item *dt_tbl = gpexbe_devicetree_get_clock_table();
-
-		for (j = 0; j < clk_info.table_size; j++)
-			pr_info("gpex: dvfs row %d: dt=%d kHz, CAL level %s\n", j,
-				dt_tbl[j].clock, clk_info.table[j].clock ? "found" : "missing");
+	for (j = 0; j < clk_info.table_size; j++) {
+		pr_info("gpex: dvfs row %d: dt=%d kHz, CAL level %s\n", j,
+			dt_clock_table[j].clock, clk_info.table[j].clock ? "found" : "missing");
+		if (clk_info.table[j].clock) {
+			if (first_valid < 0)
+				first_valid = j;
+			last_valid = j;
+		}
 	}
 
-	/*
-	 * A dts row is only usable if CAL really has that level. If the dts max
-	 * clock is missing from CAL, the top of the table stays empty and the
-	 * governor can no longer find the max level. Fall back to the highest
-	 * level that exists on both sides instead.
-	 */
-	for (j = 0; j < clk_info.table_size; j++)
-		if (clk_info.table[j].clock)
-			break;
+	if (first_valid < 0 || last_valid < 0) {
+		ret = -ENODATA;
+		goto free_fv_array;
+	}
 
-	if (j < clk_info.table_size && clk_info.table[j].clock < clk_info.gpu_max_clock) {
+	/* A missing top row is safe only when the max is clamped to a CAL row. */
+	if (clk_info.table[first_valid].clock < clk_info.gpu_max_clock) {
 		pr_warn("gpex: CAL has no %d kHz level, limiting max clock to %d kHz\n",
-			clk_info.gpu_max_clock, clk_info.table[j].clock);
-		clk_info.gpu_max_clock = clk_info.table[j].clock;
-		if (clk_info.gpu_max_clock_limit > clk_info.gpu_max_clock)
-			clk_info.gpu_max_clock_limit = clk_info.gpu_max_clock;
+			clk_info.gpu_max_clock, clk_info.table[first_valid].clock);
+		clk_info.gpu_max_clock = clk_info.table[first_valid].clock;
 	}
 
-	kfree(fv_array);
+	max_idx = gpex_clock_get_table_idx(clk_info.gpu_max_clock);
+	if (max_idx < 0) {
+		ret = -ERANGE;
+		goto free_fv_array;
+	}
 
-	return 0;
+	/* Clamp a missing minimum to the lowest CAL row supported by this DT. */
+	if (gpex_clock_get_table_idx(clk_info.gpu_min_clock) < 0) {
+		pr_warn("gpex: CAL has no %d kHz minimum; using %d kHz\n",
+			clk_info.gpu_min_clock, clk_info.table[last_valid].clock);
+		clk_info.gpu_min_clock = clk_info.table[last_valid].clock;
+	}
+
+	min_idx = gpex_clock_get_table_idx(clk_info.gpu_min_clock);
+	if (min_idx < max_idx) {
+		ret = -ERANGE;
+		goto free_fv_array;
+	}
+
+	/* No missing rows are allowed between the active max and min levels. */
+	for (j = max_idx; j <= min_idx; j++) {
+		if (!clk_info.table[j].clock || !clk_info.table[j].voltage) {
+			GPU_LOG(MALI_EXYNOS_ERROR,
+				"Missing CAL-backed GPU OPP at active DVFS row %d\n", j);
+			ret = -ENODATA;
+			goto free_fv_array;
+		}
+	}
+
+	if (!clk_info.gpu_max_clock_limit ||
+	    clk_info.gpu_max_clock_limit > clk_info.gpu_max_clock)
+		clk_info.gpu_max_clock_limit = clk_info.gpu_max_clock;
+	else if (clk_info.gpu_max_clock_limit < clk_info.gpu_max_clock) {
+		int limit = gpex_get_valid_gpu_clock(clk_info.gpu_max_clock_limit, false);
+
+		if (limit < clk_info.gpu_min_clock) {
+			ret = -ERANGE;
+			goto free_fv_array;
+		}
+		clk_info.gpu_max_clock_limit = limit;
+	}
+
+	ret = 0;
+free_fv_array:
+	kfree(fv_array);
+	return ret;
 }
 
 static int set_clock_using_calapi(int clk)
@@ -336,6 +396,7 @@ static int gpu_check_target_clock(int clock)
 int gpex_clock_init(struct device **dev)
 {
 	int i = 0;
+	int ret;
 
 	mutex_init(&clk_info.clock_lock);
 	clk_info.kbdev = container_of(dev, struct kbase_device, dev);
@@ -347,7 +408,12 @@ int gpex_clock_init(struct device **dev)
 		clk_info.user_min_lock[i] = 0;
 	}
 
-	gpex_clock_update_config_data_from_dt();
+	ret = gpex_clock_update_config_data_from_dt();
+	if (ret) {
+		kfree(clk_info.table);
+		clk_info.table = NULL;
+		return ret;
+	}
 	gpex_clock_init_time_in_state();
 	gpex_clock_sysfs_init(&clk_info);
 
