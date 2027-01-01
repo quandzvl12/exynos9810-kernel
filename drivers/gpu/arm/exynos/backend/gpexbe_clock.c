@@ -91,6 +91,19 @@ static void gpexbe_clock_oc_init(void)
 	if (cal_dfs_get_rate_asv_table(cal_id, rate_volt) < level_num)
 		return;
 
+	/* Require the active FVMAP carrier and exact PLL solutions before OC. */
+	{
+		unsigned int carrier_voltage = 0;
+
+		if (cal_dfs_get_opp_voltage(cal_id, GPEX_OC_CARRIER_FREQ,
+					    &carrier_voltage) ||
+		    !carrier_voltage ||
+		    carrier_voltage != rate_volt[0].volt ||
+		    cal_g3d_is_pll_rate_supported(611000) ||
+		    cal_g3d_is_pll_rate_supported(650000))
+			return;
+	}
+
 	for (i = 0; i < level_num && found < 3; i++) {
 		unsigned int f = (unsigned int)rate_volt[i].rate;
 		unsigned int v = rate_volt[i].volt;

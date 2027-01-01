@@ -194,6 +194,22 @@ static int exynos9810_g3d_find_pll_table(struct cmucal_clk *pll_clk,
 	return 0;
 }
 
+int cal_g3d_is_pll_rate_supported(unsigned long rate_khz)
+{
+	struct cmucal_clk *pll_clk;
+	struct cmucal_pll_table table;
+
+	if (rate_khz != 611000 && rate_khz != 650000)
+		return -EINVAL;
+
+	pll_clk = cmucal_get_node(PLL_G3D);
+	if (!pll_clk || !pll_clk->pll_con0 || !pll_clk->lock)
+		return -ENODEV;
+
+	return exynos9810_g3d_find_pll_table(pll_clk, rate_khz, &table);
+}
+EXPORT_SYMBOL_GPL(cal_g3d_is_pll_rate_supported);
+
 int cal_g3d_set_pll_rate(unsigned long rate_khz)
 {
 	struct cmucal_clk *pll_clk;
@@ -258,8 +274,12 @@ int cal_g3d_set_pll_rate(unsigned long rate_khz)
 	reg = orig_con0 & ~PLL_MUX_SEL;
 	writel(reg, pll_clk->pll_con0);
 	ret = cmu_stable_done(pll_clk->pll_con0, PLL_MUX_BUSY_SHIFT, 0, 100);
-	if (ret)
+	if (ret) {
 		pr_err("%s: PLL_G3D mux bypass timeout\n", __func__);
+		writel(orig_con0, pll_clk->pll_con0);
+		cmu_stable_done(pll_clk->pll_con0, PLL_MUX_BUSY_SHIFT, 0, 100);
+		goto out_restore_busd_mux;
+	}
 
 	reg &= ~(1U << pll_clk->e_shift);
 	writel(reg, pll_clk->pll_con0);

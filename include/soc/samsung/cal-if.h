@@ -66,6 +66,7 @@ static inline int fvmap_patch(unsigned int id, unsigned int rate, unsigned int v
 #ifdef CONFIG_SOC_EXYNOS9810
 extern int cal_g3d_set_pll_rate(unsigned long rate_khz);
 extern unsigned long cal_g3d_get_pll_rate(void);
+extern int cal_g3d_is_pll_rate_supported(unsigned long rate_khz);
 #else
 static inline int cal_g3d_set_pll_rate(unsigned long rate_khz)
 {
@@ -74,6 +75,10 @@ static inline int cal_g3d_set_pll_rate(unsigned long rate_khz)
 static inline unsigned long cal_g3d_get_pll_rate(void)
 {
 	return 0;
+}
+static inline int cal_g3d_is_pll_rate_supported(unsigned long rate_khz)
+{
+	return -EOPNOTSUPP;
 }
 #endif
 extern int cal_dfs_get_bigturbo_max_freq(unsigned int *table);
